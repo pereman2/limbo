@@ -2490,6 +2490,10 @@ impl<Clock: LogicalClock, A: ConcurrentAllocator> CheckpointStateMachine<Clock, 
                     }
                     self.lock_states.blocking_checkpoint_lock_held = true;
                 }
+                turso_assert!(
+                    self.mvstore.txs.is_empty(),
+                    "blocking checkpoint lock held while MVCC transactions are open"
+                );
 
                 // Sample the snapshot only after the stop-the-world lock: no concurrent
                 // commits can land between snapshot_ts and collection on this path.
