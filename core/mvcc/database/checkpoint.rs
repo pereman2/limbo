@@ -211,13 +211,6 @@ pub enum CheckpointState {
     /// This ensures durability: if we crash after WAL truncation but before DB fsync,
     /// the data would be lost.
     SyncDbFile,
-    /// Fsync the WAL if it has frames that no fsync covers yet. Under
-    /// synchronous=NORMAL the pager commit of the checkpoint does not fsync the
-    /// WAL, and a backfill that copies no frame does not fsync it either. The
-    /// WAL frame of the checkpoint must be durable before the logical log is
-    /// truncated: files have no write-back order between them, so a power loss
-    /// can keep the truncate and lose the frame.
-    SyncWal,
     /// Truncate the logical log. The log needs no fsync after this: if a crash loses the
     /// truncation, the old frames come back, but their `commit_ts` is at or below
     /// `persistent_tx_ts_max`, so recovery skips them.
@@ -3278,9 +3271,17 @@ impl<Clock: LogicalClock, A: ConcurrentAllocator> CheckpointStateMachine<Clock, 
                     // On commit_tx failure the `?` rolls back the pager txn; durable_txid_max and
                     // the log offset stay put, so a retry re-stages from the previous boundary.
                     tracing::debug!("Committing pager transaction");
+                    // The publish after this commit makes later commits depend on this frame,
+                    // and the log truncate drops the records that the frame replaces. So the
+                    // frame must be durable even under NORMAL, where a pager commit does not
+                    // fsync the WAL.
+                    let commit_sync_mode = match self.sync_mode {
+                        SyncMode::Normal => SyncMode::Full,
+                        sync_mode => sync_mode,
+                    };
                     match self.pager.commit_tx(
                         &self.connection,
-                        self.sync_mode,
+                        commit_sync_mode,
                         self.update_transaction_state,
                     )? {
                         IOResult::Done(_) => {
@@ -3325,22 +3326,6 @@ impl<Clock: LogicalClock, A: ConcurrentAllocator> CheckpointStateMachine<Clock, 
                 );
                 inject_transition_yield!(self, CheckpointYieldPoint::AfterDurableBoundaryAdvanced);
                 Ok(TransitionResult::Continue)
-            }
-
-            CheckpointState::SyncWal => {
-                self.state = CheckpointState::TruncateLogicalLog;
-                if self.sync_mode == SyncMode::Off {
-                    return Ok(TransitionResult::Continue);
-                }
-                let Some(wal) = self.pager.wal.as_ref() else {
-                    return Ok(TransitionResult::Continue);
-                };
-                if !wal.is_dirty() {
-                    return Ok(TransitionResult::Continue);
-                }
-                tracing::debug!("Fsyncing WAL before logical log truncation");
-                let c = wal.sync(self.pager.get_sync_type())?;
-                Ok(TransitionResult::Io(IOCompletions(c)))
             }
 
             CheckpointState::TruncateLogicalLog => {
@@ -3400,7 +3385,7 @@ impl<Clock: LogicalClock, A: ConcurrentAllocator> CheckpointStateMachine<Clock, 
                             .unwrap_or((0, 0));
                         self.checkpoint_result =
                             Some(CheckpointResult::new(max_frame, nbackfills, 0));
-                        self.state = CheckpointState::SyncWal;
+                        self.state = CheckpointState::TruncateLogicalLog;
                         Ok(TransitionResult::Continue)
                     }
                     Err(e) => Err(*e),
@@ -3413,7 +3398,7 @@ impl<Clock: LogicalClock, A: ConcurrentAllocator> CheckpointStateMachine<Clock, 
                 if self.sync_mode == SyncMode::Off {
                     tracing::debug!("Skipping fsync of database file (synchronous=off)");
                     self.publish_wal_backfill_if_needed();
-                    self.state = CheckpointState::SyncWal;
+                    self.state = CheckpointState::TruncateLogicalLog;
                     return Ok(TransitionResult::Continue);
                 }
 
@@ -3424,14 +3409,14 @@ impl<Clock: LogicalClock, A: ConcurrentAllocator> CheckpointStateMachine<Clock, 
 
                 // Only sync if we actually backfilled any frames
                 if checkpoint_result.wal_checkpoint_backfilled == 0 {
-                    self.state = CheckpointState::SyncWal;
+                    self.state = CheckpointState::TruncateLogicalLog;
                     return Ok(TransitionResult::Continue);
                 }
 
                 // Check if we already sent the sync
                 if checkpoint_result.db_sync_sent {
                     self.publish_wal_backfill_if_needed();
-                    self.state = CheckpointState::SyncWal;
+                    self.state = CheckpointState::TruncateLogicalLog;
                     return Ok(TransitionResult::Continue);
                 }
 

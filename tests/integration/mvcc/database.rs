@@ -13071,6 +13071,74 @@ fn open_passive_db_with_checkpointed_table(
     (db, conn)
 }
 
+/// What this test checks: When the fsync of the logical log fails in a commit and
+/// `data_sync_retry` is off (the default), the commit panics, as a failed WAL fsync does.
+/// Why this matters: the log record is already in the file when the fsync runs. The commit
+/// cannot roll back, because the record can come back after a restart. It cannot publish
+/// either, because a reader would see a row that a power loss can lose.
+#[test]
+fn test_failed_logical_log_fsync_panics_with_data_sync_retry_off() {
+    failed_logical_log_fsync_panics(&["INSERT INTO t VALUES (1)"]);
+}
+
+/// What this test checks: The same as
+/// `test_failed_logical_log_fsync_panics_with_data_sync_retry_off`, for a `BEGIN CONCURRENT`
+/// transaction, whose commit goes through group commit.
+#[test]
+fn test_failed_logical_log_fsync_in_group_commit_panics_with_data_sync_retry_off() {
+    failed_logical_log_fsync_panics(&["BEGIN CONCURRENT", "INSERT INTO t VALUES (1)", "COMMIT"]);
+}
+
+/// Runs the statements with a failing fsync of the logical log and checks that it panics with the
+/// message of a failed fsync. Without the panic, it shows what a new reader and a power loss
+/// see.
+fn failed_logical_log_fsync_panics(statements: &[&str]) {
+    let db_path = format!("mvcc-failed-log-fsync-{}.db", statements.len());
+    let io = Arc::new(UnreliableIo::new());
+    let db = Database::open_file_with_flags(
+        io.clone(),
+        &db_path,
+        OpenFlags::default(),
+        DatabaseOpts::new(),
+        None,
+        Arc::new(SqliteDialect),
+    )
+    .unwrap();
+    let conn = db
+        .connect(ConnectOpts::new(SessionRole::Superuser))
+        .unwrap();
+    conn.execute("PRAGMA journal_mode = 'mvcc'").unwrap();
+    conn.execute("CREATE TABLE t(pk INTEGER PRIMARY KEY)")
+        .unwrap();
+    io.fail_next_sync(&format!("{db_path}-log"));
+
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        statements.iter().try_for_each(|sql| conn.execute(sql))
+    }));
+    let Err(panic) = outcome else {
+        let reader = db
+            .connect(ConnectOpts::new(SessionRole::Superuser))
+            .unwrap();
+        let (_dir, recovered) = io.crash_now_and_recover(&db_path).unwrap();
+        panic!(
+            "the commit did not panic: it returned {:?}, a new reader sees {:?}, and a power \
+             loss recovers {:?}",
+            outcome.unwrap(),
+            get_rows(&reader, "SELECT pk FROM t"),
+            get_rows(&recovered, "SELECT pk FROM t"),
+        );
+    };
+    let message = panic
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| panic.downcast_ref::<&str>().copied())
+        .unwrap_or_default();
+    assert!(
+        message.contains("fsync error (data_sync_retry=off)"),
+        "unexpected panic: {message}"
+    );
+}
+
 /// What this test checks: A switch from MVCC to WAL mode makes the truncation of the logical log
 /// durable before the header says WAL.
 /// Why this matters: A database in WAL mode does not open while its logical log has frames.

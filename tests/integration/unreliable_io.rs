@@ -34,8 +34,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use turso_core::{
-    io::FileSyncType, Buffer, Clock, Completion, ConnectOpts, Connection, Database, File,
-    MonotonicInstant, OpenFlags, PlatformIO, SessionRole, WallClockInstant, IO,
+    io::FileSyncType, Buffer, Clock, Completion, CompletionError, ConnectOpts, Connection,
+    Database, File, MonotonicInstant, OpenFlags, PlatformIO, SessionRole, WallClockInstant, IO,
 };
 use turso_sqlite::SqliteDialect;
 
@@ -94,6 +94,10 @@ struct UnreliableIoState {
     /// simulated power-loss point.
     armed_path: Mutex<Option<String>>,
     snapshot: Mutex<Option<CrashSnapshot>>,
+    /// When set, the next fsync of this file fails with an I/O error and
+    /// makes none of its writes durable.
+    failing_sync_path: Mutex<Option<String>>,
+    failing_sync_returns: std::sync::atomic::AtomicBool,
 }
 
 impl UnreliableIoState {
@@ -151,6 +155,8 @@ impl UnreliableIo {
                 files: Mutex::new(HashMap::new()),
                 armed_path: Mutex::new(None),
                 snapshot: Mutex::new(None),
+                failing_sync_path: Mutex::new(None),
+                failing_sync_returns: std::sync::atomic::AtomicBool::new(false),
             }),
         }
     }
@@ -167,6 +173,83 @@ impl UnreliableIo {
     /// pending (unsynced) writes captures the crash snapshot.
     pub fn arm_crash_on_sync(&self, path: &str) {
         *self.state.armed_path.lock().unwrap() = Some(path.to_string());
+    }
+
+    /// Makes the next fsync of `path` fail with an I/O error. The fsync makes
+    /// none of the unsynced writes of the file durable.
+    pub fn fail_next_sync(&self, path: &str) {
+        *self.state.failing_sync_path.lock().unwrap() = Some(path.to_string());
+    }
+
+    pub fn files_all(&self) -> HashMap<String, Vec<u8>> {
+        self.state
+            .files
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(path, shadow)| {
+                let shadow = shadow.lock().unwrap();
+                let mut image = shadow.durable.clone();
+                for op in &shadow.unsynced {
+                    op.apply(&mut image);
+                }
+                (path.clone(), image)
+            })
+            .collect()
+    }
+
+    /// Scratch: a new IO whose files hold `files`, all durable.
+    pub fn seeded(files: &HashMap<String, Vec<u8>>) -> Self {
+        let io = Self::new();
+        for (path, bytes) in files {
+            let f = io.open_file(path, OpenFlags::Create, false).unwrap();
+            if !bytes.is_empty() {
+                let c = f
+                    .pwrite(
+                        0,
+                        Arc::new(Buffer::new(bytes.clone())),
+                        Completion::new_write(|_| {}),
+                    )
+                    .unwrap();
+                while !c.finished() {
+                    io.step().unwrap();
+                }
+            }
+        }
+        io.mark_all_durable();
+        io
+    }
+
+    /// Scratch: the image in which the unsynced writes of the files whose path
+    /// ends with a kept suffix survive.
+    pub fn image_keeping(&self, kept_suffixes: &[&str]) -> HashMap<String, Vec<u8>> {
+        self.state
+            .files
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(path, shadow)| {
+                let shadow = shadow.lock().unwrap();
+                let mut image = shadow.durable.clone();
+                if kept_suffixes.iter().any(|suffix| path.ends_with(suffix)) {
+                    for op in &shadow.unsynced {
+                        op.apply(&mut image);
+                    }
+                }
+                (path.clone(), image)
+            })
+            .collect()
+    }
+
+    /// Scratch: the next fsync of `path` returns Err from File::sync, as the
+    /// unix backend does.
+    pub fn fail_next_sync_returned(&self, path: &str) {
+        self.state.failing_sync_returns.store(true, std::sync::atomic::Ordering::SeqCst);
+        *self.state.failing_sync_path.lock().unwrap() = Some(path.to_string());
+    }
+
+    pub fn disarm_crash(&self) {
+        *self.state.armed_path.lock().unwrap() = None;
     }
 
     pub fn take_crash_snapshot(&self) -> Option<CrashSnapshot> {
@@ -358,6 +441,31 @@ impl File for UnreliableFile {
     }
 
     fn sync(&self, c: Completion, sync_type: FileSyncType) -> turso_core::Result<Completion> {
+        {
+            let mut failing = self.state.failing_sync_path.lock().unwrap();
+            if failing.as_deref() == Some(self.path.as_str()) {
+                *failing = None;
+                // Scratch: a failed fsync on Linux can mark the dirty pages
+                // clean, so their writes never reach the disk.
+                self.shadow.lock().unwrap().unsynced.clear();
+                if std::env::var("PROBE_BT").is_ok() {
+                    let bt = std::backtrace::Backtrace::force_capture().to_string();
+                    let lines: Vec<&str> = bt.lines().filter(|l| l.contains("turso_core::") && !l.contains("io::")).take(8).collect();
+                    eprintln!("FAILED SYNC {}:\n{}", self.path, lines.join("\n"));
+                }
+                if self.state.failing_sync_returns.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                    return Err(turso_core::LimboError::CompletionError(CompletionError::IOError(
+                        std::io::ErrorKind::Other,
+                        "injected fsync error",
+                    )));
+                }
+                c.error(CompletionError::IOError(
+                    std::io::ErrorKind::Other,
+                    "injected fsync error",
+                ));
+                return Ok(c);
+            }
+        }
         // Simulated power loss: crash while the armed file's fsync is in
         // flight, i.e. after its writes were submitted but before any of them
         // were made durable.
@@ -417,4 +525,12 @@ fn recover_image(
     )?;
     let recovered = recovered_db.connect(ConnectOpts::new(SessionRole::Superuser))?;
     Ok((dir, recovered))
+}
+
+/// Scratch: recover a given image.
+pub fn recover_files(
+    db_path_sim: &str,
+    files: &HashMap<String, Vec<u8>>,
+) -> anyhow::Result<(tempfile::TempDir, Arc<Connection>)> {
+    recover_image(db_path_sim, files)
 }

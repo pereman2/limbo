@@ -527,6 +527,7 @@ PRAGMA automatic_index = 1;   -- on (default)
 ### data_sync_retry
 
 Controls whether Turso retries a disk sync (fsync) after a failure instead of treating it as fatal.
+With the default, a failed fsync of the WAL, or of the logical log in MVCC mode, stops the process.
 
 ```sql
 PRAGMA data_sync_retry = 1;   -- retry on sync failure

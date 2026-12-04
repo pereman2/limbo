@@ -2171,3 +2171,7 @@ fn test_mvcc_open_tolerates_null_sqlite_sequence_name() -> anyhow::Result<()> {
     assert_eq!(rows, vec![(6,)]);
     Ok(())
 }
+mod crash_min;
+mod crash_sweep;
+mod wal_fsync_probe;
+mod wal_fsync_probe2;
