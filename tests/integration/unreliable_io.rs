@@ -184,6 +184,36 @@ impl UnreliableIo {
         recover_image(db_path_sim, &self.durable_files())
     }
 
+    /// Simulates a power loss in which the OS wrote back every unsynced write of
+    /// the files whose path ends with one of `kept_suffixes`, and no unsynced
+    /// write of the other files. Without an fsync, files have no write-back
+    /// order between them, so this image is legal. Recovers the image as
+    /// [`Self::crash_now_and_recover`] does.
+    pub fn crash_keeping_unsynced_and_recover(
+        &self,
+        db_path_sim: &str,
+        kept_suffixes: &[&str],
+    ) -> anyhow::Result<(tempfile::TempDir, Arc<Connection>)> {
+        let files = self
+            .state
+            .files
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(path, shadow)| {
+                let shadow = shadow.lock().unwrap();
+                let mut image = shadow.durable.clone();
+                if kept_suffixes.iter().any(|suffix| path.ends_with(suffix)) {
+                    for op in &shadow.unsynced {
+                        op.apply(&mut image);
+                    }
+                }
+                (path.clone(), image)
+            })
+            .collect();
+        recover_image(db_path_sim, &files)
+    }
+
     /// Simulate power loss right now: return, for each file, only the bytes
     /// that were fsync-acknowledged. Every unsynced write is lost.
     pub fn durable_files(&self) -> HashMap<String, Vec<u8>> {
