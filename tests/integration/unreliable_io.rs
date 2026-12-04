@@ -34,8 +34,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use turso_core::{
-    io::FileSyncType, Buffer, Clock, Completion, ConnectOpts, Connection, Database, File,
-    MonotonicInstant, OpenFlags, PlatformIO, SessionRole, WallClockInstant, IO,
+    io::FileSyncType, Buffer, Clock, Completion, CompletionError, ConnectOpts, Connection,
+    Database, File, MonotonicInstant, OpenFlags, PlatformIO, SessionRole, WallClockInstant, IO,
 };
 use turso_sqlite::SqliteDialect;
 
@@ -94,6 +94,9 @@ struct UnreliableIoState {
     /// simulated power-loss point.
     armed_path: Mutex<Option<String>>,
     snapshot: Mutex<Option<CrashSnapshot>>,
+    /// When set, the next fsync of this file fails with an I/O error and
+    /// makes none of its writes durable.
+    failing_sync_path: Mutex<Option<String>>,
 }
 
 impl UnreliableIoState {
@@ -151,6 +154,7 @@ impl UnreliableIo {
                 files: Mutex::new(HashMap::new()),
                 armed_path: Mutex::new(None),
                 snapshot: Mutex::new(None),
+                failing_sync_path: Mutex::new(None),
             }),
         }
     }
@@ -167,6 +171,12 @@ impl UnreliableIo {
     /// pending (unsynced) writes captures the crash snapshot.
     pub fn arm_crash_on_sync(&self, path: &str) {
         *self.state.armed_path.lock().unwrap() = Some(path.to_string());
+    }
+
+    /// Makes the next fsync of `path` fail with an I/O error. The fsync makes
+    /// none of the unsynced writes of the file durable.
+    pub fn fail_next_sync(&self, path: &str) {
+        *self.state.failing_sync_path.lock().unwrap() = Some(path.to_string());
     }
 
     pub fn take_crash_snapshot(&self) -> Option<CrashSnapshot> {
@@ -349,6 +359,17 @@ impl File for UnreliableFile {
     }
 
     fn sync(&self, c: Completion, sync_type: FileSyncType) -> turso_core::Result<Completion> {
+        {
+            let mut failing = self.state.failing_sync_path.lock().unwrap();
+            if failing.as_deref() == Some(self.path.as_str()) {
+                *failing = None;
+                c.error(CompletionError::IOError(
+                    std::io::ErrorKind::Other,
+                    "injected fsync error",
+                ));
+                return Ok(c);
+            }
+        }
         // Simulated power loss: crash while the armed file's fsync is in
         // flight, i.e. after its writes were submitted but before any of them
         // were made durable.
