@@ -188,6 +188,8 @@ When COMMIT is issued, Turso checks whether any other transaction has modified t
 
 This provides **snapshot isolation**: each transaction sees a consistent view of the database as of its first statement, without blocking other writers.
 
+With `PRAGMA foreign_keys = ON`, a statement that inserts a child row, or changes the foreign key columns of a child row, also locks the parent row that the child row references, as if it wrote that row. A concurrent transaction that deletes the parent row or changes its key then gets a write-write conflict, so the child row cannot reference a parent row that is gone. The conflict comes at the statement that writes the row second, or at COMMIT. Two concurrent transactions that each write a child row of the same parent row also conflict, so many concurrent writers of child rows that reference one parent row (for example, one row of a lookup table) must retry more often. When the parent key is the rowid, any change to the parent row conflicts. When the parent key is a UNIQUE column, a change that writes the index entry of that key conflicts, for example a change of the key or of the rowid.
+
 ### Example
 
 ```sql

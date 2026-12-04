@@ -36,9 +36,9 @@ use crate::{
         },
         fkeys::{
             build_index_affinity_string, child_index_for_fk, emit_fk_restrict_halt,
-            emit_fk_violation, emit_guarded_fk_decrement, emit_skip_if_any_null,
-            fk_constraint_info, index_probe, index_scan_match_any, open_read_index,
-            open_read_table, table_scan_match_any,
+            emit_fk_violation, emit_guarded_fk_decrement, emit_lock_parent_row,
+            emit_skip_if_any_null, fk_constraint_info, index_probe, index_scan_match_any,
+            open_read_index, open_read_table, table_scan_match_any,
         },
         plan::{
             ColumnMask, ColumnUsedMask, EvalAt, JoinedTable, NonFromClauseSubquery, Operation,
@@ -4462,6 +4462,7 @@ pub fn emit_fk_child_insert_checks(
                 rowid_reg: tmp,
                 target_pc: violation,
             });
+            emit_lock_parent_row(program, pcur);
             program.emit_insn(Insn::Close { cursor_id: pcur });
             program.emit_insn(Insn::Goto { target_pc: fk_ok });
 
@@ -4559,7 +4560,10 @@ pub fn emit_fk_child_insert_checks(
                 probe,
                 ncols,
                 // on_found: parent exists, FK satisfied
-                |_p| Ok(()),
+                |p| {
+                    emit_lock_parent_row(p, icur);
+                    Ok(())
+                },
                 // on_not_found: counted, or Halt
                 &emit_missing_parent,
             )?;

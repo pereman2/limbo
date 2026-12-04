@@ -1171,6 +1171,7 @@ pub fn emit_fk_child_update_counters(
                 rowid_reg: tmp,
                 target_pc: violation,
             });
+            emit_lock_parent_row(program, pcur);
             // found: close and continue
             program.emit_insn(Insn::Close { cursor_id: pcur });
             program.emit_insn(Insn::Goto { target_pc: fk_ok });
@@ -1243,6 +1244,7 @@ pub fn emit_fk_child_update_counters(
                         emit_references_own_old_key(p)?;
                         p.preassign_label_to_next_insn(other_row);
                     }
+                    emit_lock_parent_row(p, icur);
                     Ok(())
                 },
                 &emit_missing_parent,
@@ -1255,6 +1257,14 @@ pub fn emit_fk_child_update_counters(
     }
 
     Ok(())
+}
+
+/// Under MVCC, a child row locks the parent row that it references, so that a concurrent
+/// transaction that writes the parent row gets a write-write conflict.
+pub fn emit_lock_parent_row(program: &mut ProgramBuilder, cursor_id: usize) {
+    if program.is_mvcc_enabled() {
+        program.emit_insn(Insn::LockRow { cursor_id });
+    }
 }
 
 /// Builds the error info for a missing parent row, and emits the decode of the

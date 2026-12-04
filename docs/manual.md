@@ -212,6 +212,8 @@ When a concurrent transaction commits, the database performs these steps:
    - The row is currently being modified by another active transaction, or
    - The row was modified by a transaction that committed after this transaction's begin timestamp
 
+   With `PRAGMA foreign_keys = ON`, an insert of a child row, or an update of the foreign key columns of a child row, also adds to the write set the parent row (or the parent key entry of a UNIQUE index) that the child row references. So a concurrent delete of the parent row, or a change of its key, conflicts with the child write. Each such lock also writes the parent row to the logical log.
+
 3. **Commit or abort**: If no conflicts are detected, the transaction commits successfully. All row versions in the write set have their begin timestamps updated to the transaction's commit timestamp, making them visible to future transactions. If a conflict is detected, the transaction fails with a `SQLITE_BUSY` error and must be rolled back and retried by the application.
 
 #### Interaction with exclusive transactions
