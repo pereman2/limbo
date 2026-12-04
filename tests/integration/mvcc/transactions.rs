@@ -2112,3 +2112,134 @@ fn step_until_done(stmt: &mut turso_core::Statement) -> Result<()> {
         }
     }
 }
+
+/// Opens a database with `parent` rows 1 and 2 and a `child` row 5 that references parent 1.
+/// The parent key is the rowid, or a UNIQUE column `id` when `unique_key` is true. When
+/// `checkpointed` is true, the rows are in the B-tree, not in the MVCC store.
+fn fk_parent_child_db(unique_key: bool, checkpointed: bool) -> MvccTestDbNoConn {
+    let db = MvccTestDbNoConn::new_with_random_db();
+    let conn = db.connect();
+    if unique_key {
+        conn.execute("CREATE TABLE parent(pk INTEGER PRIMARY KEY, id INTEGER UNIQUE, n TEXT)")
+            .unwrap();
+        conn.execute("INSERT INTO parent VALUES (100, 1, 'a'), (200, 2, 'b')")
+            .unwrap();
+    } else {
+        conn.execute("CREATE TABLE parent(id INTEGER PRIMARY KEY, n TEXT)")
+            .unwrap();
+        conn.execute("INSERT INTO parent VALUES (1, 'a'), (2, 'b')")
+            .unwrap();
+    }
+    conn.execute("CREATE TABLE child(id INTEGER PRIMARY KEY, pid INTEGER REFERENCES parent(id))")
+        .unwrap();
+    conn.execute("INSERT INTO child VALUES (5, 1)").unwrap();
+    if checkpointed {
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
+    }
+    db
+}
+
+/// One transaction deletes parent 2 or changes its key, and a concurrent one makes a child
+/// row reference parent 2. Each sees parent 2 in its snapshot, so both FK checks pass. Only
+/// one of them may commit, else the child row references a parent row that is gone.
+#[test]
+fn concurrent_parent_delete_and_child_reference_conflict() {
+    let mut failures = Vec::new();
+    for (unique_key, checkpointed) in [(false, false), (true, false), (false, true), (true, true)] {
+        for parent_sql in [
+            "DELETE FROM parent WHERE id = 2",
+            "UPDATE parent SET id = 20 WHERE id = 2",
+        ] {
+            for child_sql in [
+                "INSERT INTO child VALUES (1, 2)",
+                "UPDATE child SET pid = 2 WHERE id = 5",
+            ] {
+                for parent_first in [true, false] {
+                    let db = fk_parent_child_db(unique_key, checkpointed);
+                    let parent_conn = db.connect();
+                    let child_conn = db.connect();
+                    let (first, second) = if parent_first {
+                        ((&parent_conn, parent_sql), (&child_conn, child_sql))
+                    } else {
+                        ((&child_conn, child_sql), (&parent_conn, parent_sql))
+                    };
+                    let result = run_concurrent_fk_writes(first, second);
+                    let orphans = get_rows(&db.connect(), "PRAGMA foreign_key_check");
+                    if !matches!(result, Err(LimboError::WriteWriteConflict)) || !orphans.is_empty()
+                    {
+                        failures.push(format!(
+                            "unique_key={unique_key} checkpointed={checkpointed}: `{}` then `{}` gave {result:?}, orphans {orphans:?}",
+                            first.1, second.1
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// Runs `first` and `second` in two concurrent transactions with foreign keys on. Commits
+/// `first`, then commits `second` if its statement did not fail. Returns the error of
+/// `second`, from its statement or its COMMIT.
+fn run_concurrent_fk_writes(
+    first: (&Arc<Connection>, &str),
+    second: (&Arc<Connection>, &str),
+) -> Result<()> {
+    for conn in [first.0, second.0] {
+        conn.execute("PRAGMA foreign_keys = ON").unwrap();
+        conn.execute("BEGIN CONCURRENT").unwrap();
+    }
+    first.0.execute(first.1).unwrap();
+    let result = second.0.execute(second.1);
+    first.0.execute("COMMIT").unwrap();
+    result.and_then(|_| second.0.execute("COMMIT"))
+}
+
+/// When the parent key is a UNIQUE column, a child row locks only the index entry of the
+/// key, so a concurrent change of another column of the parent row commits.
+#[test]
+fn concurrent_parent_update_of_other_column_and_child_insert_commit() {
+    for checkpointed in [false, true] {
+        let db = fk_parent_child_db(true, checkpointed);
+        let result = run_concurrent_fk_writes(
+            (&db.connect(), "INSERT INTO child VALUES (1, 2)"),
+            (&db.connect(), "UPDATE parent SET n = 'x' WHERE id = 2"),
+        );
+        assert!(result.is_ok(), "checkpointed={checkpointed}: {result:?}");
+
+        let check = db.connect();
+        assert_eq!(
+            get_rows(&check, "SELECT id, n FROM parent ORDER BY id"),
+            vec![
+                vec![Value::from_i64(1), Value::build_text("a")],
+                vec![Value::from_i64(2), Value::build_text("x")],
+            ]
+        );
+        assert_eq!(
+            get_rows(&check, "SELECT id, pid FROM child ORDER BY id"),
+            vec![
+                vec![Value::from_i64(1), Value::from_i64(2)],
+                vec![Value::from_i64(5), Value::from_i64(1)],
+            ]
+        );
+    }
+}
+
+/// A child row locks its parent row, so two concurrent transactions that each add a child
+/// row of the same parent conflict, although SQLite would let both commit one after the
+/// other. This is the cost of the parent lock: MVCC has no shared row lock.
+#[test]
+fn concurrent_child_inserts_of_the_same_parent_conflict() {
+    for checkpointed in [false, true] {
+        let db = fk_parent_child_db(false, checkpointed);
+        let result = run_concurrent_fk_writes(
+            (&db.connect(), "INSERT INTO child VALUES (1, 2)"),
+            (&db.connect(), "INSERT INTO child VALUES (3, 2)"),
+        );
+        assert!(
+            matches!(result, Err(LimboError::WriteWriteConflict)),
+            "checkpointed={checkpointed}: {result:?}"
+        );
+    }
+}
