@@ -2603,6 +2603,15 @@ pub fn insn_to_row(
                     format!("db={db} roots={roots:?} dropped_roots={dropped_roots:?} message_register={message_register}"),
                 )
             }
+            Insn::LockRow { cursor_id } => (
+                "LockRow",
+                *cursor_id as i64,
+                0,
+                0,
+                Value::build_text(""),
+                0,
+                String::new(),
+            ),
             Insn::RowData { cursor_id, dest } => (
                 "RowData",
                 *cursor_id as i64,

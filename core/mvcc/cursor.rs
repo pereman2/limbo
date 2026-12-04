@@ -858,6 +858,18 @@ impl<Clock: LogicalClock + 'static, A: ConcurrentAllocator> MvccLazyCursor<Clock
         }
     }
 
+    /// Whether the row that the cursor is on is in the write set of the cursor's transaction.
+    pub(crate) fn current_row_in_write_set(&self) -> bool {
+        let CursorPosition::Loaded { row_id, .. } = &self.current_pos else {
+            return false;
+        };
+        let maybe_index_id = match &self.mv_cursor_type {
+            MvccCursorType::Index(_) => Some(self.table_id),
+            MvccCursorType::Table => None,
+        };
+        self.db.row_in_write_set(self.tx_id, row_id, maybe_index_id)
+    }
+
     /// Allocate the next rowid from the (already initialized) allocator.
     /// Must be called while holding the allocator lock.
     #[spec(

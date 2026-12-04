@@ -6535,6 +6535,44 @@ pub fn op_row_data(
     Ok(InsnFunctionStepResult::Step)
 }
 
+pub fn op_lock_row(
+    program: &Program,
+    state: &mut ProgramState,
+    insn: &Insn,
+    _connection: &Arc<Connection>,
+    _pager: &Arc<Pager>,
+) -> InsnResult {
+    load_insn!(LockRow { cursor_id }, insn);
+    {
+        let cursor_ref = must_be_btree_cursor!(*cursor_id, program.cursor_ref, state, "LockRow");
+        let cursor = cursor_ref.as_btree_mut();
+        let Some(mvcc_cursor) = (cursor as &mut dyn Any).downcast_mut::<MvCursor>() else {
+            state.pc += 1;
+            return Ok(InsnFunctionStepResult::Step);
+        };
+        if !mvcc_cursor.current_row_in_write_set() {
+            let is_index = mvcc_cursor.index_info().is_some();
+            let rowid = if is_index {
+                None
+            } else {
+                let rowid = return_if_io!(state, mvcc_cursor.rowid());
+                turso_assert!(rowid.is_some(), "LockRow: table cursor has no rowid");
+                rowid
+            };
+            let record = return_if_io!(state, mvcc_cursor.record())
+                .ok_or_else(|| LimboError::InternalError("LockRow: cursor has no record".into()))?
+                .clone();
+            let key = match rowid {
+                Some(rowid) => BTreeKey::new_table_rowid(rowid, Some(&record)),
+                None => BTreeKey::new_index_key(record.as_record_ref()),
+            };
+            return_if_io!(state, mvcc_cursor.insert(&key));
+        }
+    }
+    state.pc += 1;
+    Ok(InsnFunctionStepResult::Step)
+}
+
 // Not in test builds: inline(always) makes fn-item coercions produce
 // per-site copies in debug, breaking test_make_sure_correct_insn_table's
 // pointer-identity check.

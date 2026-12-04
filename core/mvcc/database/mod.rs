@@ -6159,6 +6159,33 @@ impl<Clock: LogicalClock, A: ConcurrentAllocator> MvStore<Clock, A> {
         self.read_from_table_or_index(tx_id, id, None)
     }
 
+    /// Whether the row `id` is in the write set of `tx_id`.
+    pub(crate) fn row_in_write_set(
+        &self,
+        tx_id: TxID,
+        id: &RowID,
+        maybe_index_id: Option<MVTableId>,
+    ) -> bool {
+        match maybe_index_id {
+            Some(index_id) => {
+                let Some(rows) = self.index_rows.get(&index_id) else {
+                    return false;
+                };
+                let RowKey::Record(sortable_key) = &id.row_id else {
+                    panic!("Index rows must have a record row_id");
+                };
+                rows.value()
+                    .get(&IndexKeyProbe::new(&**sortable_key))
+                    .is_some_and(|versions| {
+                        chain_has_version_written_by(&versions.value().read(), tx_id)
+                    })
+            }
+            None => self.rows.get(id).is_some_and(|versions| {
+                chain_has_version_written_by(&versions.value().read(), tx_id)
+            }),
+        }
+    }
+
     /// Same as read() but can read from a table or an index, indicated by the `maybe_index_id` argument.
     pub fn read_from_table_or_index(
         &self,

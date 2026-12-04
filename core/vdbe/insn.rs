@@ -1348,6 +1348,12 @@ pub enum Insn {
         dest: usize,
     },
 
+    /// Under MVCC, write the current row of the cursor again with the same bytes, so that a
+    /// concurrent transaction that writes the row gets a write-write conflict.
+    LockRow {
+        cursor_id: CursorID,
+    },
+
     /// Read the rowid of the current row from an index cursor.
     IdxRowId {
         cursor_id: CursorID,
@@ -2610,6 +2616,7 @@ impl InsnVariants {
             InsnVariants::String8 => execute::op_string8,
             InsnVariants::Blob => execute::op_blob,
             InsnVariants::RowData => execute::op_row_data,
+            InsnVariants::LockRow => execute::op_lock_row,
             InsnVariants::RowId => execute::op_row_id,
             InsnVariants::IdxRowId => execute::op_idx_row_id,
             InsnVariants::SeekRowid => execute::op_seek_rowid,
