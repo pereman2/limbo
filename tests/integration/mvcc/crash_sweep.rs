@@ -194,6 +194,9 @@ fn run_seed(seed: u64, n_ops: usize) -> Result<(), String> {
             drop(db);
             reader_open = false;
             io = Arc::new(UnreliableIo::seeded(&image));
+            // A second power loss at the first fsync of recovery's own writes.
+            let rec_armed = ["-log", "-wal", ""][rng.random_range(0..3)];
+            io.arm_crash_on_sync(&format!("{db_path}{rec_armed}"));
             db = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| open(&io))) {
                 Ok(db) => db,
                 Err(_) => {
@@ -219,6 +222,28 @@ fn run_seed(seed: u64, n_ops: usize) -> Result<(), String> {
                     log.join("\n")
                 ));
             }
+            if let Some(snap) = io.take_crash_snapshot() {
+                eprintln!("RECOVERY FSYNC seed {seed} step {step} armed {rec_armed:?}");
+                let again = crate::unreliable_io::recover_files(&db_path, &snap.files)
+                    .map_err(|e| e.to_string())
+                    .and_then(|(_dir, conn)| {
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            (integrity(&conn), rows(&conn))
+                        }))
+                        .map_err(|_| "read panicked".to_string())
+                    });
+                match again {
+                    Ok((ic, again)) if ic == vec![("ok".to_string(),)] && history[floor..].contains(&again) => {}
+                    other => {
+                        return Err(format!(
+                            "seed {seed}: crash during recovery at fsync of {rec_armed:?}, kept {kept:?}: {other:?}, allowed {:?}\n{}",
+                            &history[floor..],
+                            log.join("\n")
+                        ))
+                    }
+                }
+            }
+            io.disarm_crash();
             history = vec![recovered];
             floor = 0;
             op = format!("power loss keeping {kept:?} and continue");
