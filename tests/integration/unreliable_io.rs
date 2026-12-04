@@ -98,13 +98,17 @@ struct UnreliableIoState {
     /// When set, the next fsync of this file fails with an I/O error and
     /// makes none of its writes durable.
     failing_sync: Mutex<Option<(String, SyncFailure)>>,
+    /// The fsync that the next `step` fails, for [`SyncFailure::Deferred`].
+    deferred_sync_failure: Mutex<Option<Completion>>,
 }
 
 /// How an injected fsync failure reaches the caller.
 #[derive(Clone, Copy, Debug)]
 pub enum SyncFailure {
-    /// The fsync fails its completion, as with io_uring.
+    /// The fsync fails its completion before `File::sync` returns.
     Completion,
+    /// The fsync fails its completion at the next `IO::step`, as with io_uring.
+    Deferred,
     /// `File::sync` returns the error, as with UnixIO, WindowsIO and GenericIO.
     Returned,
     /// `File::sync` returns an error that is not an I/O error, as with a VFS
@@ -168,6 +172,7 @@ impl UnreliableIo {
                 armed_path: Mutex::new(None),
                 snapshot: Mutex::new(None),
                 failing_sync: Mutex::new(None),
+                deferred_sync_failure: Mutex::new(None),
             }),
         }
     }
@@ -290,6 +295,12 @@ impl IO for UnreliableIo {
     }
 
     fn step(&self) -> turso_core::Result<()> {
+        if let Some(c) = self.state.deferred_sync_failure.lock().unwrap().take() {
+            c.error(CompletionError::IOError(
+                std::io::ErrorKind::Other,
+                "injected fsync error",
+            ));
+        }
         self.inner.step()
     }
 
@@ -380,6 +391,10 @@ impl File for UnreliableFile {
                 return match failure {
                     SyncFailure::Completion => {
                         c.error(err);
+                        Ok(c)
+                    }
+                    SyncFailure::Deferred => {
+                        *self.state.deferred_sync_failure.lock().unwrap() = Some(c.clone());
                         Ok(c)
                     }
                     SyncFailure::Returned => Err(LimboError::CompletionError(err)),
