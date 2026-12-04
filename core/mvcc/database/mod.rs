@@ -1985,6 +1985,10 @@ pub struct CommitStateMachine<Clock: LogicalClock, A: ConcurrentAllocator = Turs
     /// Bytes from the in-flight logical-log write. Applied to the writer offset
     /// only after `on_log_write_complete` succeeds.
     pending_log_append_bytes: Option<u64>,
+    /// The fsync of the logical log that this commit waits for. A failed fsync
+    /// ends the statement before the commit steps again, so the cleanup of the
+    /// unfinished commit is the first code that sees the failure.
+    pending_log_sync: Option<Completion>,
     group_batch: Option<GroupBatch>,
     /// This state machine issued at least one `log_tx` (leader or exclusive).
     wrote_logical_log: bool,
@@ -2114,6 +2118,7 @@ impl<Clock: LogicalClock, A: ConcurrentAllocator> CommitStateMachine<Clock, A> {
             pager,
             header,
             pending_log_append_bytes: None,
+            pending_log_sync: None,
             group_batch: None,
             wrote_logical_log: false,
             sync_mode,
@@ -2191,6 +2196,7 @@ impl<Clock: LogicalClock, A: ConcurrentAllocator> CommitStateMachine<Clock, A> {
 
     fn cleanup_unfinished_commit(&mut self) {
         if !self.is_finalized {
+            self.panic_if_log_sync_failed();
             self.release_group_claim();
             self.cleanup_mvcc_checkpoint_state();
             if self.pending_log_append_bytes.take().is_some() {
@@ -2225,6 +2231,22 @@ impl<Clock: LogicalClock, A: ConcurrentAllocator> CommitStateMachine<Clock, A> {
             "Connection should not still reference an MVCC tx after a successful commit",
             { "tx_id": tx_id, "db_id": db_id }
         );
+    }
+
+    /// The log record is in the file when its fsync fails. Rolling back can
+    /// bring the record back after a restart, and publishing shows readers a
+    /// commit that a power loss can lose. A retried fsync can report success
+    /// for pages that the failed one dropped. So, as for a failed WAL fsync,
+    /// the process stops unless `data_sync_retry` is on.
+    fn panic_if_log_sync_failed(&mut self) {
+        let Some(c) = self.pending_log_sync.take() else {
+            return;
+        };
+        if let Some(err) = c.get_error() {
+            if !self.connection.get_data_sync_retry() {
+                panic!("fsync error (data_sync_retry=off): logical log: {err:?}");
+            }
+        }
     }
 
     fn take_next_group_record(&mut self) -> bool {
@@ -3883,6 +3905,7 @@ impl<Clock: LogicalClock, A: ConcurrentAllocator> StateTransition for CommitStat
                     return Ok(TransitionResult::Continue);
                 }
                 let c = mvcc_store.storage.sync(self.pager.get_sync_type())?;
+                self.pending_log_sync = Some(c.clone());
                 self.state = CommitState::EndCommitLogicalLog { end_ts: *end_ts };
                 if c.succeeded() {
                     Ok(TransitionResult::Continue)
@@ -3897,6 +3920,7 @@ impl<Clock: LogicalClock, A: ConcurrentAllocator> StateTransition for CommitStat
                     return Ok(TransitionResult::Continue);
                 }
                 let c = mvcc_store.storage.sync(self.pager.get_sync_type())?;
+                self.pending_log_sync = Some(c.clone());
                 self.state = CommitState::GroupPrefixSynced { end_ts, ticket };
                 if c.succeeded() {
                     Ok(TransitionResult::Continue)
@@ -3905,6 +3929,7 @@ impl<Clock: LogicalClock, A: ConcurrentAllocator> StateTransition for CommitStat
                 }
             }
             CommitState::GroupPrefixSynced { end_ts, ticket } => {
+                self.pending_log_sync = None;
                 self.commit_coordinator
                     .mark_durable(self.commit_coordinator.written_through());
                 if let Some(tx) = self.committing_tx(mvcc_store) {
@@ -3919,6 +3944,7 @@ impl<Clock: LogicalClock, A: ConcurrentAllocator> StateTransition for CommitStat
                 Ok(TransitionResult::Continue)
             }
             CommitState::EndCommitLogicalLog { end_ts } => {
+                self.pending_log_sync = None;
                 let tx_unlocked = self
                     .committing_tx(mvcc_store)
                     .ok_or_else(|| LimboError::NoSuchTransactionID(self.tx_id.to_string()))?;
