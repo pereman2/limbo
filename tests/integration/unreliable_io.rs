@@ -35,9 +35,19 @@ use std::sync::{Arc, Mutex};
 
 use turso_core::{
     io::FileSyncType, Buffer, Clock, Completion, CompletionError, ConnectOpts, Connection,
-    Database, File, MonotonicInstant, OpenFlags, PlatformIO, SessionRole, WallClockInstant, IO,
+    Database, File, LimboError, MonotonicInstant, OpenFlags, PlatformIO, SessionRole,
+    WallClockInstant, IO,
 };
 use turso_sqlite::SqliteDialect;
+
+/// How an injected fsync failure reaches the caller.
+#[derive(Clone, Copy, Debug)]
+pub enum SyncFailure {
+    /// `File::sync` returns the error, as the Unix, Windows and generic backends do.
+    Returned,
+    /// The completion fails, as with io_uring.
+    Completed,
+}
 
 /// A single not-yet-durable file mutation.
 enum UnsyncedOp {
@@ -96,7 +106,7 @@ struct UnreliableIoState {
     snapshot: Mutex<Option<CrashSnapshot>>,
     /// When set, the next fsync of this file fails with an I/O error and
     /// makes none of its writes durable.
-    failing_sync_path: Mutex<Option<String>>,
+    failing_sync: Mutex<Option<(String, SyncFailure)>>,
 }
 
 impl UnreliableIoState {
@@ -154,7 +164,7 @@ impl UnreliableIo {
                 files: Mutex::new(HashMap::new()),
                 armed_path: Mutex::new(None),
                 snapshot: Mutex::new(None),
-                failing_sync_path: Mutex::new(None),
+                failing_sync: Mutex::new(None),
             }),
         }
     }
@@ -175,8 +185,8 @@ impl UnreliableIo {
 
     /// Makes the next fsync of `path` fail with an I/O error. The fsync makes
     /// none of the unsynced writes of the file durable.
-    pub fn fail_next_sync(&self, path: &str) {
-        *self.state.failing_sync_path.lock().unwrap() = Some(path.to_string());
+    pub fn fail_next_sync(&self, path: &str, failure: SyncFailure) {
+        *self.state.failing_sync.lock().unwrap() = Some((path.to_string(), failure));
     }
 
     pub fn take_crash_snapshot(&self) -> Option<CrashSnapshot> {
@@ -360,14 +370,20 @@ impl File for UnreliableFile {
 
     fn sync(&self, c: Completion, sync_type: FileSyncType) -> turso_core::Result<Completion> {
         {
-            let mut failing = self.state.failing_sync_path.lock().unwrap();
-            if failing.as_deref() == Some(self.path.as_str()) {
-                *failing = None;
-                c.error(CompletionError::IOError(
-                    std::io::ErrorKind::Other,
-                    "injected fsync error",
-                ));
-                return Ok(c);
+            let mut failing = self.state.failing_sync.lock().unwrap();
+            if let Some((path, failure)) = failing.as_ref() {
+                if *path == self.path {
+                    let failure = *failure;
+                    *failing = None;
+                    let err = CompletionError::IOError(std::io::ErrorKind::Other, "sync");
+                    return match failure {
+                        SyncFailure::Returned => Err(LimboError::CompletionError(err)),
+                        SyncFailure::Completed => {
+                            c.error(err);
+                            Ok(c)
+                        }
+                    };
+                }
             }
         }
         // Simulated power loss: crash while the armed file's fsync is in

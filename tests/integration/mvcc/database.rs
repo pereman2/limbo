@@ -10,7 +10,7 @@ use super::checkpoint::{
 };
 use super::test_db::MvccTestDbNoConn;
 use super::transactions::{generate_simple_string_row, get_record_value, write_synthetic_row};
-use crate::unreliable_io::UnreliableIo;
+use crate::unreliable_io::{SyncFailure, UnreliableIo};
 use rand::Rng;
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
@@ -12980,7 +12980,9 @@ fn test_power_loss_after_checkpoint_recovery_skips_checkpointed_log_frames() {
 /// either, because a reader would see a row that a power loss can lose.
 #[test]
 fn test_failed_logical_log_fsync_panics_with_data_sync_retry_off() {
-    failed_logical_log_fsync_panics(&["INSERT INTO t VALUES (1)"]);
+    for failure in [SyncFailure::Returned, SyncFailure::Completed] {
+        failed_logical_log_fsync_panics(&["INSERT INTO t VALUES (1)"], failure);
+    }
 }
 
 /// What this test checks: The same as
@@ -12988,14 +12990,19 @@ fn test_failed_logical_log_fsync_panics_with_data_sync_retry_off() {
 /// transaction, whose commit goes through group commit.
 #[test]
 fn test_failed_logical_log_fsync_in_group_commit_panics_with_data_sync_retry_off() {
-    failed_logical_log_fsync_panics(&["BEGIN CONCURRENT", "INSERT INTO t VALUES (1)", "COMMIT"]);
+    for failure in [SyncFailure::Returned, SyncFailure::Completed] {
+        failed_logical_log_fsync_panics(
+            &["BEGIN CONCURRENT", "INSERT INTO t VALUES (1)", "COMMIT"],
+            failure,
+        );
+    }
 }
 
-/// Runs the statements with a failing fsync of the logical log and checks that it panics with the
+/// Runs the statements with a failing fsync of the logical log and checks that they panic with the
 /// message of a failed fsync. Without the panic, it shows what a new reader and a power loss
 /// see.
-fn failed_logical_log_fsync_panics(statements: &[&str]) {
-    let db_path = format!("mvcc-failed-log-fsync-{}.db", statements.len());
+fn failed_logical_log_fsync_panics(statements: &[&str], failure: SyncFailure) {
+    let db_path = format!("mvcc-failed-log-fsync-{}-{failure:?}.db", statements.len());
     let io = Arc::new(UnreliableIo::new());
     let db = Database::open_file_with_flags(
         io.clone(),
@@ -13012,7 +13019,7 @@ fn failed_logical_log_fsync_panics(statements: &[&str]) {
     conn.execute("PRAGMA journal_mode = 'mvcc'").unwrap();
     conn.execute("CREATE TABLE t(pk INTEGER PRIMARY KEY)")
         .unwrap();
-    io.fail_next_sync(&format!("{db_path}-log"));
+    io.fail_next_sync(&format!("{db_path}-log"), failure);
 
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         statements.iter().try_for_each(|sql| conn.execute(sql))
@@ -13023,8 +13030,8 @@ fn failed_logical_log_fsync_panics(statements: &[&str]) {
             .unwrap();
         let (_dir, recovered) = io.crash_now_and_recover(&db_path).unwrap();
         panic!(
-            "the commit did not panic: it returned {:?}, a new reader sees {:?}, and a power \
-             loss recovers {:?}",
+            "{failure:?}: the commit did not panic: it returned {:?}, a new reader sees {:?}, and \
+             a power loss recovers {:?}",
             outcome.unwrap(),
             get_rows(&reader, "SELECT pk FROM t"),
             get_rows(&recovered, "SELECT pk FROM t"),
