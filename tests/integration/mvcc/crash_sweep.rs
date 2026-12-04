@@ -15,6 +15,8 @@ type Rows = (
     Vec<(String, String)>,
     Vec<(i64, i64)>,
     Vec<(String, i64, i64)>,
+    Vec<(i64, i64)>,
+    Vec<(String, i64)>,
 );
 
 fn rows(conn: &Arc<turso_core::Connection>) -> Rows {
@@ -40,7 +42,16 @@ fn rows(conn: &Arc<turso_core::Connection>) -> Rows {
                 })
                 .collect()
         },
+        conn.exec_rows("SELECT id, x FROM a ORDER BY id"),
+        conn.exec_rows("SELECT name, seq FROM sqlite_sequence ORDER BY name"),
     )
+}
+
+/// The next value of sequence `s` on a recovered database. It must be above
+/// every value that `nextval` returned under FULL before the crash.
+fn next_seq(conn: &Arc<turso_core::Connection>) -> i64 {
+    let v: Vec<(i64,)> = conn.exec_rows("SELECT nextval('s')");
+    v[0].0
 }
 
 fn integrity(conn: &Arc<turso_core::Connection>) -> Vec<(String,)> {
@@ -79,6 +90,11 @@ fn run_seed(seed: u64, n_ops: usize) -> Result<(), String> {
     w.execute("CREATE TABLE t(k INTEGER PRIMARY KEY, v INTEGER, p BLOB)")
         .unwrap();
     w.execute("CREATE INDEX tv ON t(v)").unwrap();
+    w.execute("CREATE TABLE a(id INTEGER PRIMARY KEY AUTOINCREMENT, x)")
+        .unwrap();
+    w.execute("CREATE SEQUENCE s").unwrap();
+    let mut max_full_seq = 0i64;
+    let mut max_full_seq_prev = 0i64;
     w.execute("PRAGMA wal_checkpoint(PASSIVE)").unwrap();
     io.mark_all_durable();
     let mut ddl_n = 0;
@@ -86,12 +102,17 @@ fn run_seed(seed: u64, n_ops: usize) -> Result<(), String> {
         .connect(ConnectOpts::new(SessionRole::Superuser))
         .unwrap();
     let mut reader_open = false;
+    let mut w2 = db
+        .connect(ConnectOpts::new(SessionRole::Superuser))
+        .unwrap();
+    let mut w2_open = false;
     let mut history: Vec<Rows> = vec![rows(&w)];
     let mut floor = 0usize;
     let mut log = Vec::new();
     let mut next_v = 1i64;
     for step in 0..n_ops {
         let choice = rng.random_range(0..100);
+        let choice = if rng.random_bool(0.2) { 99 } else { choice };
         let armed = ["-log", "-wal", ""][rng.random_range(0..3)];
         let armed_path = format!("{db_path}{armed}");
         io.arm_crash_on_sync(&armed_path);
@@ -102,7 +123,29 @@ fn run_seed(seed: u64, n_ops: usize) -> Result<(), String> {
         };
         let k = rng.random_range(1..7);
         let op: String;
-        if choice < 45 {
+        let seq_op = rng.random_bool(0.15);
+        if seq_op {
+            w.execute(format!("PRAGMA synchronous={sync}")).unwrap();
+            match rng.random_range(0..3) {
+                0 => {
+                    let v: Vec<(i64,)> = w.exec_rows("SELECT nextval('s')");
+                    let v = v[0].0;
+                    if sync == "FULL" {
+                        max_full_seq = max_full_seq.max(v);
+                    }
+                    op = format!("{sync} nextval -> {v}");
+                }
+                1 => {
+                    w.execute(format!("INSERT INTO a(x) VALUES ({k})")).unwrap();
+                    op = format!("{sync} autoincrement insert x={k}");
+                }
+                _ => {
+                    w.execute("DELETE FROM a WHERE id = (SELECT max(id) FROM a)")
+                        .unwrap();
+                    op = format!("{sync} autoincrement delete max");
+                }
+            }
+        } else if choice < 45 {
             w.execute(format!("PRAGMA synchronous={sync}")).unwrap();
             let v = next_v;
             next_v += 1;
@@ -132,7 +175,8 @@ fn run_seed(seed: u64, n_ops: usize) -> Result<(), String> {
                 op = format!("{sync} drop {name}");
             } else if !tables.is_empty() && pick == 1 {
                 let name = &tables[rng.random_range(0..tables.len())].0;
-                w.execute(format!("CREATE INDEX ui{ddl_n} ON {name}(b)")).unwrap();
+                w.execute(format!("CREATE INDEX ui{ddl_n} ON {name}(b)"))
+                    .unwrap();
                 op = format!("{sync} create index ui{ddl_n} on {name}");
             } else if !indexes.is_empty() && pick == 2 {
                 let name = &indexes[rng.random_range(0..indexes.len())].0;
@@ -140,12 +184,17 @@ fn run_seed(seed: u64, n_ops: usize) -> Result<(), String> {
                 op = format!("{sync} drop index {name}");
             } else if !tables.is_empty() && pick == 3 {
                 let name = &tables[rng.random_range(0..tables.len())].0;
-                w.execute(format!("ALTER TABLE {name} ADD COLUMN c{ddl_n} DEFAULT {ddl_n}"))
-                    .unwrap();
+                w.execute(format!(
+                    "ALTER TABLE {name} ADD COLUMN c{ddl_n} DEFAULT {ddl_n}"
+                ))
+                .unwrap();
                 // A crash can land between the two commits of this step.
                 history.push(rows(&w));
-                w.execute(format!("INSERT INTO {name}(a, b) VALUES ({}, 'y')", 100 + ddl_n))
-                    .unwrap();
+                w.execute(format!(
+                    "INSERT INTO {name}(a, b) VALUES ({}, 'y')",
+                    100 + ddl_n
+                ))
+                .unwrap();
                 op = format!("{sync} alter {name} add c{ddl_n} and insert");
             } else {
                 w.execute(format!("CREATE TABLE u{ddl_n}(a INTEGER PRIMARY KEY, b)"))
@@ -168,14 +217,19 @@ fn run_seed(seed: u64, n_ops: usize) -> Result<(), String> {
             // Process crash: the page cache survives, so every write stays.
             drop(w);
             drop(r);
+            drop(w2);
             drop(db);
             reader_open = false;
+            w2_open = false;
             db = open(&io);
             w = db
                 .connect(ConnectOpts::new(SessionRole::Superuser))
                 .unwrap();
             set_ck(&w);
             r = db
+                .connect(ConnectOpts::new(SessionRole::Superuser))
+                .unwrap();
+            w2 = db
                 .connect(ConnectOpts::new(SessionRole::Superuser))
                 .unwrap();
             op = "process crash and reopen".into();
@@ -191,8 +245,10 @@ fn run_seed(seed: u64, n_ops: usize) -> Result<(), String> {
             let image = io.image_keeping(&kept);
             drop(w);
             drop(r);
+            drop(w2);
             drop(db);
             reader_open = false;
+            w2_open = false;
             io = Arc::new(UnreliableIo::seeded(&image));
             // A second power loss at the first fsync of recovery's own writes.
             let rec_armed = ["-log", "-wal", ""][rng.random_range(0..3)];
@@ -211,6 +267,9 @@ fn run_seed(seed: u64, n_ops: usize) -> Result<(), String> {
                 .unwrap();
             set_ck(&w);
             r = db
+                .connect(ConnectOpts::new(SessionRole::Superuser))
+                .unwrap();
+            w2 = db
                 .connect(ConnectOpts::new(SessionRole::Superuser))
                 .unwrap();
             let ic = integrity(&w);
@@ -257,6 +316,38 @@ fn run_seed(seed: u64, n_ops: usize) -> Result<(), String> {
                 op = "reader begin".into();
             }
             reader_open = !reader_open;
+        } else if choice >= 96 {
+            // A second writer whose transaction stays open across steps.
+            if !w2_open {
+                let v = next_v;
+                next_v += 1;
+                w2.execute("BEGIN CONCURRENT").unwrap();
+                // Keys 7 to 9 belong to this writer, so it has no conflict with `w`.
+                let k = k + 6;
+                let res = w2.execute(format!(
+                    "INSERT INTO t VALUES ({k}, {v}, zeroblob(16)) ON CONFLICT(k) DO UPDATE SET v = excluded.v, p = excluded.p"
+                ));
+                op = format!("w2 begin upsert k={k} v={v} -> {res:?}");
+                w2_open = true;
+            } else {
+                w2.execute(format!("PRAGMA synchronous={sync}")).unwrap();
+                let res = w2.execute("COMMIT");
+                if res.is_err() {
+                    let _ = w2.execute("ROLLBACK");
+                }
+                op = format!(
+                    "{sync} w2 commit -> {}",
+                    if res.is_ok() {
+                        "Ok".to_string()
+                    } else {
+                        format!("{res:?}")
+                    }
+                );
+                if std::env::var("SWEEP_VERBOSE").is_ok() {
+                    eprintln!("W2 {op}");
+                }
+                w2_open = false;
+            }
         } else {
             w.execute(format!("PRAGMA synchronous={sync}")).unwrap();
             let k2 = rng.random_range(1..7);
@@ -273,6 +364,8 @@ fn run_seed(seed: u64, n_ops: usize) -> Result<(), String> {
             op = format!("{sync} txn upsert k={k} v={v} delete k={k2}");
         }
         let floor_before = floor;
+        let seq_floor_before = max_full_seq_prev;
+        max_full_seq_prev = max_full_seq;
         let live = rows(&w);
         let changed = history.last() != Some(&live);
         if changed {
@@ -283,7 +376,9 @@ fn run_seed(seed: u64, n_ops: usize) -> Result<(), String> {
         if changed
             && (op.starts_with("FULL upsert")
                 || op.starts_with("FULL delete")
-                || op.starts_with("FULL txn"))
+                || op.starts_with("FULL txn")
+                || op.starts_with("FULL w2 commit -> Ok")
+                || op.starts_with("FULL autoincrement"))
         {
             floor = history.len() - 1;
         }
@@ -294,7 +389,13 @@ fn run_seed(seed: u64, n_ops: usize) -> Result<(), String> {
                     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         let ic = integrity(&conn);
                         assert_eq!(ic, vec![("ok".to_string(),)], "integrity_check");
-                        rows(&conn)
+                        let rows = rows(&conn);
+                        let next = next_seq(&conn);
+                        assert!(
+                            next > seq_floor_before,
+                            "nextval {next} repeats a FULL value <= {seq_floor_before}"
+                        );
+                        rows
                     })) {
                         Ok(rows) => rows,
                         Err(_) => {
@@ -336,7 +437,13 @@ fn run_seed(seed: u64, n_ops: usize) -> Result<(), String> {
                     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         let ic = integrity(&conn);
                         assert_eq!(ic, vec![("ok".to_string(),)], "integrity_check");
-                        rows(&conn)
+                        let rows = rows(&conn);
+                        let next = next_seq(&conn);
+                        assert!(
+                            next > max_full_seq,
+                            "nextval {next} repeats a FULL value <= {max_full_seq}"
+                        );
+                        rows
                     })) {
                         Ok(rows) => rows,
                         Err(_) => {

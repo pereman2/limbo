@@ -17,7 +17,9 @@ fn run(name: &str, returned: bool, truncate_first: bool, normal_before: bool) {
         Arc::new(SqliteDialect),
     )
     .unwrap();
-    let w = db.connect(ConnectOpts::new(SessionRole::Superuser)).unwrap();
+    let w = db
+        .connect(ConnectOpts::new(SessionRole::Superuser))
+        .unwrap();
     w.execute("CREATE TABLE t(x INTEGER PRIMARY KEY)").unwrap();
     w.execute("INSERT INTO t VALUES (0)").unwrap();
     w.execute("PRAGMA synchronous=FULL").unwrap();
@@ -39,7 +41,10 @@ fn run(name: &str, returned: bool, truncate_first: bool, normal_before: bool) {
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         w.execute("INSERT INTO t VALUES (2)")
     }));
-    eprintln!("{name} returned={returned}: failing commit -> {:?}", res.as_ref().map(|r| format!("{r:?}")).map_err(|_| "PANIC"));
+    eprintln!(
+        "{name} returned={returned}: failing commit -> {:?}",
+        res.as_ref().map(|r| format!("{r:?}")).map_err(|_| "PANIC")
+    );
     if res.is_err() {
         return;
     }

@@ -244,8 +244,31 @@ impl UnreliableIo {
     /// Scratch: the next fsync of `path` returns Err from File::sync, as the
     /// unix backend does.
     pub fn fail_next_sync_returned(&self, path: &str) {
-        self.state.failing_sync_returns.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.state
+            .failing_sync_returns
+            .store(true, std::sync::atomic::Ordering::SeqCst);
         *self.state.failing_sync_path.lock().unwrap() = Some(path.to_string());
+    }
+
+    /// Scratch: the image in which the unsynced writes of exactly the named
+    /// files survive.
+    pub fn image_keeping_exact(&self, kept: &[&str]) -> HashMap<String, Vec<u8>> {
+        self.state
+            .files
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(path, shadow)| {
+                let shadow = shadow.lock().unwrap();
+                let mut image = shadow.durable.clone();
+                if kept.contains(&path.as_str()) {
+                    for op in &shadow.unsynced {
+                        op.apply(&mut image);
+                    }
+                }
+                (path.clone(), image)
+            })
+            .collect()
     }
 
     pub fn disarm_crash(&self) {
@@ -450,14 +473,21 @@ impl File for UnreliableFile {
                 self.shadow.lock().unwrap().unsynced.clear();
                 if std::env::var("PROBE_BT").is_ok() {
                     let bt = std::backtrace::Backtrace::force_capture().to_string();
-                    let lines: Vec<&str> = bt.lines().filter(|l| l.contains("turso_core::") && !l.contains("io::")).take(8).collect();
+                    let lines: Vec<&str> = bt
+                        .lines()
+                        .filter(|l| l.contains("turso_core::") && !l.contains("io::"))
+                        .take(8)
+                        .collect();
                     eprintln!("FAILED SYNC {}:\n{}", self.path, lines.join("\n"));
                 }
-                if self.state.failing_sync_returns.swap(false, std::sync::atomic::Ordering::SeqCst) {
-                    return Err(turso_core::LimboError::CompletionError(CompletionError::IOError(
-                        std::io::ErrorKind::Other,
-                        "injected fsync error",
-                    )));
+                if self
+                    .state
+                    .failing_sync_returns
+                    .swap(false, std::sync::atomic::Ordering::SeqCst)
+                {
+                    return Err(turso_core::LimboError::CompletionError(
+                        CompletionError::IOError(std::io::ErrorKind::Other, "injected fsync error"),
+                    ));
                 }
                 c.error(CompletionError::IOError(
                     std::io::ErrorKind::Other,
@@ -518,9 +548,12 @@ fn recover_image(
             std::fs::write(dir.path().join(format!("recovered.db{suffix}")), bytes)?;
         }
     }
-    let recovered_db = Database::open_file(
+    let recovered_db = Database::open_file_with_flags(
         Arc::new(PlatformIO::new()?),
         db_path.to_str().unwrap(),
+        OpenFlags::default(),
+        turso_core::DatabaseOpts::new().with_experimental_mvcc_passive_checkpoint(true),
+        None,
         Arc::new(SqliteDialect),
     )?;
     let recovered = recovered_db.connect(ConnectOpts::new(SessionRole::Superuser))?;

@@ -17,7 +17,9 @@ fn run(returned: bool, mvcc: bool) {
         Arc::new(SqliteDialect),
     )
     .unwrap();
-    let w = db.connect(ConnectOpts::new(SessionRole::Superuser)).unwrap();
+    let w = db
+        .connect(ConnectOpts::new(SessionRole::Superuser))
+        .unwrap();
     if mvcc {
         w.execute("PRAGMA journal_mode = 'mvcc'").unwrap();
     }
@@ -41,7 +43,10 @@ fn run(returned: bool, mvcc: bool) {
             w.execute("INSERT INTO t VALUES (1)")
         }
     }));
-    eprintln!("returned={returned} mvcc={mvcc}: failing commit -> {:?}", res.as_ref().map(|r| format!("{r:?}")).map_err(|_| "PANIC"));
+    eprintln!(
+        "returned={returned} mvcc={mvcc}: failing commit -> {:?}",
+        res.as_ref().map(|r| format!("{r:?}")).map_err(|_| "PANIC")
+    );
     if res.is_err() {
         return;
     }
@@ -53,7 +58,9 @@ fn run(returned: bool, mvcc: bool) {
         let ic: Vec<(String,)> = w.exec_rows("PRAGMA integrity_check");
         eprintln!("  integrity {ic:?}");
     }
-    let r = db.connect(ConnectOpts::new(SessionRole::Superuser)).unwrap();
+    let r = db
+        .connect(ConnectOpts::new(SessionRole::Superuser))
+        .unwrap();
     let seen: Vec<(i64,)> = r.exec_rows("SELECT x FROM t ORDER BY x");
     eprintln!("  new reader sees {seen:?}");
     let (_d, c) = io.crash_now_and_recover(&db_path).unwrap();
