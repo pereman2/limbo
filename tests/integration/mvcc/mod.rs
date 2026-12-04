@@ -1,3 +1,5 @@
+mod attach_mode_probe;
+mod reopen_leak_probe;
 mod busy_log_storage;
 mod checkpoint;
 mod concurrent_inserts;
