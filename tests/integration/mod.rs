@@ -8,6 +8,7 @@ mod assertions;
 mod attach;
 mod blob_io;
 mod checkpoint_crash_atomicity;
+mod ckpt_fsync_probe;
 mod checkpoint_stale_page_size;
 mod checkpoint_write_failure;
 mod common;

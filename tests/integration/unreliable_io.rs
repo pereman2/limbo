@@ -386,6 +386,13 @@ impl File for UnreliableFile {
         {
             let mut failing = self.state.failing_sync.lock().unwrap();
             if let Some((_, failure)) = failing.take_if(|(path, _)| *path == self.path) {
+                // Scratch: the kernel can drop the dirty pages of a failed fsync.
+                self.shadow.lock().unwrap().unsynced.clear();
+                if std::env::var("PROBE_BT").is_ok() {
+                    let bt = std::backtrace::Backtrace::force_capture().to_string();
+                    let lines: Vec<&str> = bt.lines().filter(|l| l.contains("turso_core::") && !l.contains("io::")).take(6).collect();
+                    eprintln!("FAILED SYNC {}:\n{}", self.path, lines.join("\n"));
+                }
                 let err =
                     CompletionError::IOError(std::io::ErrorKind::Other, "injected fsync error");
                 return match failure {
