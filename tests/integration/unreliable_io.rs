@@ -552,11 +552,11 @@ fn recover_image(
         Arc::new(PlatformIO::new()?),
         db_path.to_str().unwrap(),
         OpenFlags::default(),
-        turso_core::DatabaseOpts::new().with_experimental_mvcc_passive_checkpoint(true),
-        None,
+        sweep_db_opts(),
+        sweep_encryption(),
         Arc::new(SqliteDialect),
     )?;
-    let recovered = recovered_db.connect(ConnectOpts::new(SessionRole::Superuser))?;
+    let recovered = recovered_db.connect(sweep_connect_opts())?;
     Ok((dir, recovered))
 }
 
@@ -566,4 +566,30 @@ pub fn recover_files(
     files: &HashMap<String, Vec<u8>>,
 ) -> anyhow::Result<(tempfile::TempDir, Arc<Connection>)> {
     recover_image(db_path_sim, files)
+}
+
+/// Scratch: the options the crash sweep opens with. `SWEEP_ENCRYPT` turns on
+/// encryption.
+pub fn sweep_db_opts() -> turso_core::DatabaseOpts {
+    turso_core::DatabaseOpts::new()
+        .with_experimental_mvcc_passive_checkpoint(true)
+        .with_encryption(std::env::var("SWEEP_ENCRYPT").is_ok())
+}
+
+/// Scratch: the key of the crash sweep when `SWEEP_ENCRYPT` is set.
+pub fn sweep_encryption() -> Option<turso_core::EncryptionOpts> {
+    std::env::var("SWEEP_ENCRYPT").is_ok().then(|| turso_core::EncryptionOpts {
+        cipher: "aegis256".into(),
+        hexkey: "01".repeat(32),
+    })
+}
+
+/// Scratch: connection options of the crash sweep, with the key when
+/// `SWEEP_ENCRYPT` is set.
+pub fn sweep_connect_opts() -> ConnectOpts {
+    ConnectOpts::new(SessionRole::Superuser).with_encryption_key(
+        std::env::var("SWEEP_ENCRYPT")
+            .is_ok()
+            .then(|| turso_core::EncryptionKey::from_hex_string(&"01".repeat(32)).unwrap()),
+    )
 }

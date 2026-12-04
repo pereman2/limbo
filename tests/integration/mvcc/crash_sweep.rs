@@ -7,7 +7,7 @@ use crate::unreliable_io::UnreliableIo;
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 use std::sync::Arc;
-use turso_core::{ConnectOpts, Database, DatabaseOpts, OpenFlags, SessionRole};
+use turso_core::{Database, OpenFlags};
 use turso_sqlite::SqliteDialect;
 
 type Rows = (
@@ -68,15 +68,15 @@ fn run_seed(seed: u64, n_ops: usize) -> Result<(), String> {
             io.clone(),
             &db_path,
             OpenFlags::default(),
-            DatabaseOpts::new().with_experimental_mvcc_passive_checkpoint(true),
-            None,
+            crate::unreliable_io::sweep_db_opts(),
+            crate::unreliable_io::sweep_encryption(),
             Arc::new(SqliteDialect),
         )
         .unwrap()
     };
     let mut db = open(&io);
     let mut w = db
-        .connect(ConnectOpts::new(SessionRole::Superuser))
+        .connect(crate::unreliable_io::sweep_connect_opts())
         .unwrap();
     w.execute("PRAGMA journal_mode = 'mvcc'").unwrap();
     let set_ck = |w: &Arc<turso_core::Connection>| {
@@ -99,11 +99,11 @@ fn run_seed(seed: u64, n_ops: usize) -> Result<(), String> {
     io.mark_all_durable();
     let mut ddl_n = 0;
     let mut r = db
-        .connect(ConnectOpts::new(SessionRole::Superuser))
+        .connect(crate::unreliable_io::sweep_connect_opts())
         .unwrap();
     let mut reader_open = false;
     let mut w2 = db
-        .connect(ConnectOpts::new(SessionRole::Superuser))
+        .connect(crate::unreliable_io::sweep_connect_opts())
         .unwrap();
     let mut w2_open = false;
     let mut history: Vec<Rows> = vec![rows(&w)];
@@ -223,14 +223,14 @@ fn run_seed(seed: u64, n_ops: usize) -> Result<(), String> {
             w2_open = false;
             db = open(&io);
             w = db
-                .connect(ConnectOpts::new(SessionRole::Superuser))
+                .connect(crate::unreliable_io::sweep_connect_opts())
                 .unwrap();
             set_ck(&w);
             r = db
-                .connect(ConnectOpts::new(SessionRole::Superuser))
+                .connect(crate::unreliable_io::sweep_connect_opts())
                 .unwrap();
             w2 = db
-                .connect(ConnectOpts::new(SessionRole::Superuser))
+                .connect(crate::unreliable_io::sweep_connect_opts())
                 .unwrap();
             op = "process crash and reopen".into();
         } else if choice < 89 {
@@ -263,14 +263,14 @@ fn run_seed(seed: u64, n_ops: usize) -> Result<(), String> {
                 }
             };
             w = db
-                .connect(ConnectOpts::new(SessionRole::Superuser))
+                .connect(crate::unreliable_io::sweep_connect_opts())
                 .unwrap();
             set_ck(&w);
             r = db
-                .connect(ConnectOpts::new(SessionRole::Superuser))
+                .connect(crate::unreliable_io::sweep_connect_opts())
                 .unwrap();
             w2 = db
-                .connect(ConnectOpts::new(SessionRole::Superuser))
+                .connect(crate::unreliable_io::sweep_connect_opts())
                 .unwrap();
             let ic = integrity(&w);
             let recovered = rows(&w);
