@@ -1,8 +1,6 @@
 use std::{
     collections::HashMap,
     env::current_dir,
-    fs::File,
-    io::Read,
     path::{Path, PathBuf},
     time::SystemTime,
 };
@@ -377,10 +375,7 @@ fn resolve_head(git_dir: impl AsRef<Path>) -> anyhow::Result<String> {
 }
 
 fn read_to_string(path: impl AsRef<Path>) -> anyhow::Result<String> {
-    let mut file = File::open(path)?;
-    let mut contents = String::new();
-    file.read_to_string(&mut contents)?;
-    Ok(contents.trim().to_string())
+    Ok(std::fs::read_to_string(path)?.trim().to_string())
 }
 
 #[cfg(test)]
