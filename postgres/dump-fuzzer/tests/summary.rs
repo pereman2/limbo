@@ -1,5 +1,6 @@
 use hegel::{generators as gs, TestCase};
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use turso_pg_dump_fuzzer::summary::{Dump, Generated, Summary};
 
 #[hegel::test(test_cases = 2000)]
@@ -178,9 +179,10 @@ fn dump_summary_is_independent_of_row_order(tc: TestCase) {
     let dump = |rows: Vec<i16>| {
         format!(
             "COPY t FROM stdin;\n{}\\.\n",
-            rows.iter()
-                .map(|n| format!("{n}\t\\N\n"))
-                .collect::<String>()
+            rows.iter().fold(String::new(), |mut copy, n| {
+                writeln!(copy, "{n}\t\\N").unwrap();
+                copy
+            })
         )
     };
     let forward = Dump::parse(&dump(rows.clone())).unwrap();
@@ -275,9 +277,14 @@ fn policy_and_privilege_details_match_generated_choices(tc: TestCase) {
 fn detailed_features_add_only_for_complete_loads(tc: TestCase) {
     let count = tc.draw(gs::integers::<usize>().max_value(30));
     let success = tc.draw(gs::booleans());
-    let sql = (0..count)
-        .map(|i| format!("CREATE TABLE t{i}(x INTEGER); CREATE INDEX i{i} ON t{i}(x);"))
-        .collect::<String>();
+    let sql = (0..count).fold(String::new(), |mut sql, i| {
+        write!(
+            sql,
+            "CREATE TABLE t{i}(x INTEGER); CREATE INDEX i{i} ON t{i}(x);"
+        )
+        .unwrap();
+        sql
+    });
     let generated = Generated::parse(&sql).unwrap();
     let mut summary = Summary::default();
     summary.generated.add(&generated);

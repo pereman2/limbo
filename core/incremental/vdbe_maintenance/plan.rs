@@ -1,5 +1,6 @@
 use crate::ast::{self, TableInternalId};
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::fmt::Write as _;
 
 use super::output::NodeOutputContract;
 use super::stream::{binding_rowid_metadata_width, DeltaIdentity};
@@ -1997,9 +1998,10 @@ fn set_op_identity_table_sql(table_name: &str) -> String {
 /// weight (needed to retract it after the input row is gone).
 fn match_counts_table_sql(table_name: &str, payload_width: usize) -> String {
     let table_ident = crate::util::quote_identifier(table_name);
-    let payload = (0..payload_width)
-        .map(|i| format!(", c{i}"))
-        .collect::<String>();
+    let payload = (0..payload_width).fold(String::new(), |mut payload, i| {
+        write!(payload, ", c{i}").unwrap();
+        payload
+    });
     format!("CREATE TABLE {table_ident} (present, matches, published{payload})")
 }
 

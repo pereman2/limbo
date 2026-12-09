@@ -1,3 +1,5 @@
+use std::fmt::Write as _;
+
 use turso_core::security::permission::{Action, Object, PermissionDenied, Reason};
 use turso_core::{
     ConstraintKind, ConstraintViolation, DialectError, ForeignKeyViolation, LimboError, Value,
@@ -396,13 +398,10 @@ fn format_value(value: &Value) -> String {
         Value::Text(t) => t.as_str().to_string(),
         Value::Blob(b) => {
             let bytes: &[u8] = b.as_ref();
-            format!(
-                "\\x{}",
-                bytes
-                    .iter()
-                    .map(|byte| format!("{byte:02x}"))
-                    .collect::<String>()
-            )
+            bytes.iter().fold(String::from("\\x"), |mut text, byte| {
+                write!(text, "{byte:02x}").unwrap();
+                text
+            })
         }
     }
 }

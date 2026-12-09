@@ -9,6 +9,7 @@
 //! 6. Re-introspecting schemas after DDL statements
 
 use std::cell::RefCell;
+use std::fmt::Write as _;
 use std::io::Write;
 use std::panic::RefUnwindSafe;
 use std::path::PathBuf;
@@ -549,8 +550,10 @@ impl Fuzzer {
         let history: String = executed_sql
             .iter()
             .filter(|s| !s.trim_start().starts_with("--"))
-            .map(|s| format!("{s};\n"))
-            .collect();
+            .fold(String::new(), |mut history, s| {
+                writeln!(history, "{s};").unwrap();
+                history
+            });
         match crate::shrink::shrink_statement(state_dump, &history, failing_sql) {
             Ok(Some(minimized)) => {
                 let path = self.out_dir.join("minimized.sql");
