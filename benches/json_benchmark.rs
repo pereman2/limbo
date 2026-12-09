@@ -1,5 +1,6 @@
 #[cfg(not(feature = "codspeed"))]
 use criterion::{black_box, criterion_group, criterion_main, Criterion};
+use std::fmt::Write as _;
 
 #[cfg(feature = "codspeed")]
 use codspeed_criterion_compat::{black_box, criterion_group, criterion_main, Criterion};
@@ -1283,14 +1284,14 @@ fn push_event_doc(i: u64, rng: &mut XorShift, commits: usize) -> String {
         let author = rng.next() % 1_000_000;
         let bug = rng.next() % 10_000;
         let module = rng.next() % 100;
-        doc.push_str(&format!(
+        write!(doc,
             r#"{{"sha":"{sha}","author":{{"email":"user{author}@example.com","name":"User {author}"}},"message":"Fix bug {bug} in module {module}\n\nSigned-off-by: User {author} <user{author}@example.com>","distinct":true,"url":"https://api.github.com/repos/org{repo}/repo{repo}/commits/{sha}"}}"#
-        ));
+        ).unwrap();
     }
     let second = rng.next() % 60;
-    doc.push_str(&format!(
+    write!(doc,
         r#"]}},"public":true,"created_at":"2015-01-01T15:00:{second:02}Z","active":{active},"score":{score}}}"#
-    ));
+    ).unwrap();
     doc
 }
 

@@ -3,6 +3,7 @@
 
 use proc_macro2::{Delimiter, Ident, Spacing, Span, TokenStream, TokenTree};
 use quote::{format_ident, quote};
+use std::fmt::Write as _;
 
 use crate::column::Field;
 use crate::table::{ObjectCatalog, Table};
@@ -85,9 +86,11 @@ pub(crate) fn emit_catalog(code: &mut String, table: &Table) -> Result<(), Strin
         (None, None) => format!("The built-in rows of `{name}`, in the order of `initdb.bki`."),
     };
     let row_count = rows.len();
-    code.push_str(&format!(
-        "\n/// {table_doc}\npub static {table_name}: [{struct_name}; {row_count}] = [\n"
-    ));
+    writeln!(
+        code,
+        "\n/// {table_doc}\npub static {table_name}: [{struct_name}; {row_count}] = ["
+    )
+    .unwrap();
     for literal in rows {
         code.push_str("    ");
         write_on_one_line(code, literal);
@@ -230,7 +233,8 @@ fn emit_builtin_catalog(
         .iter()
         .map(|field| format!("{:?}", field.bki_type))
         .collect();
-    code.push_str(&format!(
+    write!(
+        code,
         "
 impl CatalogRow for {struct_name} {{
     fn write_values(&self, out: &mut dyn RowSink) {{
@@ -260,22 +264,21 @@ impl CatalogTable for {struct_name} {{
         values = values.join("; "),
         key_columns = key_columns.join(", "),
         column_types = column_types.join(", "),
-    ));
+    ).unwrap();
     Ok(())
 }
 
 /// Writes the list of the built-in catalogs.
 pub(crate) fn emit_builtin_catalogs(code: &mut String, tables: &[Table]) {
-    code.push_str(&format!(
+    write!(
+        code,
         "\n/// Each catalog with its built-in rows, in the order of `postgres.bki`.\n\
          pub static BUILTIN_CATALOGS: [BuiltinCatalog; {}] = [\n",
         tables.len()
-    ));
+    )
+    .unwrap();
     for table in tables {
-        code.push_str(&format!(
-            "    {}_CATALOG,\n",
-            table.catalog.name.to_uppercase()
-        ));
+        writeln!(code, "    {}_CATALOG,", table.catalog.name.to_uppercase()).unwrap();
     }
     code.push_str("];\n");
 }

@@ -3,6 +3,7 @@ use comfy_table::{
     presets::{ASCII_FULL_CONDENSED, UTF8_FULL_CONDENSED},
     Attribute, Cell, CellAlignment, Color, ContentArrangement, Table,
 };
+use std::fmt::Write as _;
 use std::{collections::BTreeSet, io::IsTerminal, path::Path};
 
 pub(crate) fn render(
@@ -34,20 +35,24 @@ pub(crate) fn render(
                 .unwrap_or_else(|| "automatic".to_owned()),
         ),
     ]);
-    output.push_str(&format!("{totals}\n"));
-    output.push_str(&format!(
-        "Disabled generators: {}\n",
+    writeln!(output, "{totals}").unwrap();
+    writeln!(
+        output,
+        "Disabled generators: {}",
         if disabled.is_empty() {
             "none".to_owned()
         } else {
             disabled.join(", ")
         }
-    ));
+    )
+    .unwrap();
     if summary.unparsed_workloads > 0 {
-        output.push_str(&format!(
-            "Unparsed workloads: {} (excluded from feature counts)\n",
+        writeln!(
+            output,
+            "Unparsed workloads: {} (excluded from feature counts)",
             summary.unparsed_workloads
-        ));
+        )
+        .unwrap();
     }
 
     let generated = &summary.generated;
@@ -62,7 +67,7 @@ pub(crate) fn render(
     ] {
         inputs.add_row([Cell::new(name), number(count)]);
     }
-    output.push_str(&format!("\n{inputs}\n"));
+    writeln!(output, "\n{inputs}").unwrap();
 
     let empty = Engine::default();
     let pg = summary.engines.get("postgres").unwrap_or(&empty);
@@ -105,7 +110,7 @@ pub(crate) fn render(
     ] {
         engines.add_row([Cell::new(name), number(pg), number(turso)]);
     }
-    output.push_str(&format!("\n{engines}\n"));
+    writeln!(output, "\n{engines}").unwrap();
     output.push_str(
         "\nFeature counts: PG/Turso count only complete loads. Zero means not exercised.\n",
     );
@@ -207,10 +212,10 @@ pub(crate) fn render(
             rows += 1;
         }
         if rows > 0 {
-            output.push_str(&format!("\n{title}\n{detail}\n"));
+            writeln!(output, "\n{title}\n{detail}").unwrap();
         }
     }
-    output.push_str(&format!("\nJSON report: {}\n", path.display()));
+    writeln!(output, "\nJSON report: {}", path.display()).unwrap();
     output
 }
 

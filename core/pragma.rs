@@ -5,6 +5,7 @@ use crate::util::{escape_sql_string_literal, normalize_ident, quote_identifier};
 use crate::vtab::column_definition;
 use crate::{Completion, Connection, IOResult, LimboError, Statement, StepResult, Value};
 use bitflags::bitflags;
+use std::fmt::Write as _;
 use strum::IntoEnumIterator;
 use turso_ext::{ConstraintInfo, ConstraintOp, ConstraintUsage, IndexInfo, ResultCode};
 
@@ -554,7 +555,7 @@ impl PragmaVirtualTableCursor {
         }
         sql.push_str(&self.pragma_name);
         if let Some(arg) = &self.arg {
-            sql.push_str(&format!("='{}'", escape_sql_string_literal(arg)));
+            write!(sql, "='{}'", escape_sql_string_literal(arg)).unwrap();
         }
 
         // Table-valued pragma helpers execute inside the parent statement's VM step.

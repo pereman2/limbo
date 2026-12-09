@@ -1,5 +1,6 @@
 #[cfg(not(feature = "codspeed"))]
 use criterion::{black_box, criterion_group, criterion_main, BenchmarkId, Criterion};
+use std::fmt::Write as _;
 
 #[cfg(feature = "codspeed")]
 use codspeed_criterion_compat::{
@@ -36,7 +37,7 @@ fn bench_parser_insert_batch(criterion: &mut Criterion) {
             if i > 0 {
                 values.push(',');
             }
-            values.push_str(&format!("({}, '{}')", i, format_args!("value_{i}")));
+            write!(values, "({}, '{}')", i, format_args!("value_{i}")).unwrap();
         }
 
         let mut group = criterion.benchmark_group(format!("Parser insert batch `{values}`"));

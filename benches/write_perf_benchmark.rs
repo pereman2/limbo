@@ -11,6 +11,7 @@
 
 #[cfg(not(feature = "codspeed"))]
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
+use std::fmt::Write as _;
 use turso_sqlite::SqliteDialect;
 
 #[cfg(feature = "codspeed")]
@@ -156,7 +157,7 @@ fn bench_index_impact(criterion: &mut Criterion) {
             if i > 0 {
                 values.push(',');
             }
-            values.push_str(&format!("({}, 'value_{}', {}, {}.5)", i, i, i * 10, i));
+            write!(values, "({}, 'value_{}', {}, {}.5)", i, i, i * 10, i).unwrap();
         }
 
         // Limbo benchmark
@@ -232,7 +233,7 @@ fn bench_transaction_size(criterion: &mut Criterion) {
             if i > 0 {
                 values.push(',');
             }
-            values.push_str(&format!("({i}, 'data_{i}')"));
+            write!(values, "({i}, 'data_{i}')").unwrap();
         }
 
         // Limbo benchmark
@@ -330,7 +331,7 @@ fn bench_key_pattern(criterion: &mut Criterion) {
         if i > 0 {
             seq_values.push(',');
         }
-        seq_values.push_str(&format!("({i}, 'data_{i}')"));
+        write!(seq_values, "({i}, 'data_{i}')").unwrap();
     }
 
     // Random insert
@@ -339,7 +340,7 @@ fn bench_key_pattern(criterion: &mut Criterion) {
         if i > 0 {
             rand_values.push(',');
         }
-        rand_values.push_str(&format!("({key}, 'data_{i}')"));
+        write!(rand_values, "({key}, 'data_{i}')").unwrap();
     }
 
     // Limbo sequential
@@ -468,7 +469,7 @@ fn bench_update_performance(criterion: &mut Criterion) {
         if i > 0 {
             initial_insert.push(',');
         }
-        initial_insert.push_str(&format!("({i}, 'initial_{i}')"));
+        write!(initial_insert, "({i}, 'initial_{i}')").unwrap();
     }
 
     // Build batch update (updates middle rows)
@@ -478,11 +479,13 @@ fn bench_update_performance(criterion: &mut Criterion) {
         if i > 0 {
             batch_update.push_str("; ");
         }
-        batch_update.push_str(&format!(
+        write!(
+            batch_update,
             "UPDATE test SET data = 'updated_{}' WHERE id = {}",
             i,
             start + i
-        ));
+        )
+        .unwrap();
     }
 
     // Limbo benchmark
@@ -547,7 +550,7 @@ fn bench_delete_performance(criterion: &mut Criterion) {
         if i > 0 {
             initial_insert.push(',');
         }
-        initial_insert.push_str(&format!("({i}, 'data_{i}')"));
+        write!(initial_insert, "({i}, 'data_{i}')").unwrap();
     }
 
     // Build range delete
@@ -718,12 +721,14 @@ fn bench_large_transaction_commit(criterion: &mut Criterion) {
                 values.push(',');
             }
             // Use larger row size to dirty more pages
-            values.push_str(&format!(
+            write!(
+                values,
                 "({}, '{}', {})",
                 i,
                 "x".repeat(100), // 100 byte string per row
                 i * 10
-            ));
+            )
+            .unwrap();
         }
 
         // Limbo benchmark
@@ -816,7 +821,7 @@ fn bench_fsync_overhead(criterion: &mut Criterion) {
         if i > 0 {
             values.push(',');
         }
-        values.push_str(&format!("({i}, 'data_{i}')"));
+        write!(values, "({i}, 'data_{i}')").unwrap();
     }
 
     // Limbo with sync=FULL

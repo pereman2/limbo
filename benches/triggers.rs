@@ -1,5 +1,6 @@
 #[cfg(not(feature = "codspeed"))]
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
+use std::fmt::Write as _;
 use turso_sqlite::SqliteDialect;
 
 #[cfg(feature = "codspeed")]
@@ -109,7 +110,7 @@ fn bench_multirow_insert_with_trigger(criterion: &mut Criterion) {
             if i > 0 {
                 values.push(',');
             }
-            values.push_str(&format!("({i}, 'val_{i}', {i})"));
+            write!(values, "({i}, 'val_{i}', {i})").unwrap();
         }
 
         // Limbo
@@ -211,7 +212,7 @@ fn bench_wide_table_sparse_trigger(criterion: &mut Criterion) {
             let col_vals: Vec<String> = std::iter::once(format!("{i}"))
                 .chain((0..col_count).map(|c| format!("'row{i}_col{c}'")))
                 .collect();
-            values.push_str(&format!("({})", col_vals.join(",")));
+            write!(values, "({})", col_vals.join(",")).unwrap();
         }
 
         // Limbo
@@ -327,7 +328,7 @@ fn bench_multiple_triggers(criterion: &mut Criterion) {
             if i > 0 {
                 values.push(',');
             }
-            values.push_str(&format!("({i}, 'text_{i}', {i}, {i}.5, 'extra_{i}')"));
+            write!(values, "({i}, 'text_{i}', {i}, {i}.5, 'extra_{i}')").unwrap();
         }
 
         let mut delete_tables = vec!["src", "log1"];
@@ -431,7 +432,7 @@ fn bench_trigger_overhead(criterion: &mut Criterion) {
         if i > 0 {
             values.push(',');
         }
-        values.push_str(&format!("({i}, 'val_{i}', {i})"));
+        write!(values, "({i}, 'val_{i}', {i})").unwrap();
     }
 
     for (label, stmts, batch, has_audit) in [
@@ -525,7 +526,7 @@ fn bench_before_trigger(criterion: &mut Criterion) {
             if i > 0 {
                 values.push(',');
             }
-            values.push_str(&format!("({i}, 'val_{i}', 'active')"));
+            write!(values, "({i}, 'val_{i}', 'active')").unwrap();
         }
 
         // Limbo

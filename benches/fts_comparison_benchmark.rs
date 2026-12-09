@@ -24,6 +24,7 @@
 use criterion::{
     criterion_group, criterion_main, BenchmarkId, Criterion, SamplingMode, Throughput,
 };
+use std::fmt::Write as _;
 use turso_sqlite::SqliteDialect;
 
 #[cfg(feature = "codspeed")]
@@ -274,12 +275,14 @@ fn insert_batches(row_count: usize) -> Vec<String> {
                 } else {
                     ""
                 };
-                sql.push_str(&format!(
+                write!(
+                    sql,
                     "({id}, '{topic} {domain} field guide {id}', \
                      'A practical guide for {domain} teams covering {topic} \
                       workflows, {phrase}, operational tradeoffs, failure \
                       recovery, and performance analysis.{rare_term}')"
-                ));
+                )
+                .unwrap();
             }
             sql
         })

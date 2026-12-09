@@ -8,9 +8,11 @@ fn generated_counts_come_from_sql_structure(tc: TestCase) {
     let rows = tc.draw(gs::integers::<usize>().max_value(20));
     let mut sql = "CREATE TABLE empty (x INTEGER); CREATE TABLE t (id INTEGER PRIMARY KEY, n INTEGER DEFAULT 7, label TEXT NOT NULL);".to_owned();
     for n in 0..rows {
-        sql.push_str(&format!(
+        write!(
+            sql,
             "INSERT INTO t VALUES ({n}, NULL, 'CREATE TABLE fake (x TEXT); GRANT SELECT; NULL');"
-        ));
+        )
+        .unwrap();
     }
     sql.push_str("INSERT INTO t SELECT * FROM t; UPDATE t SET n = 1; DELETE FROM t; CREATE INDEX idx ON t(n);");
     let stats = Generated::parse(&sql).unwrap();
@@ -71,7 +73,7 @@ fn dump_counts_keep_duplicates_and_null_distinctions(tc: TestCase) {
     let values = tc.draw(gs::vecs(gs::integers::<i16>()).max_size(30));
     let mut sql = "COPY empty (x) FROM stdin;\n\\.\nCOPY t (a,b,c,d) FROM stdin;\n".to_owned();
     for value in &values {
-        sql.push_str(&format!("{value}\t\\N\t\\\\N\t\n"));
+        writeln!(sql, "{value}\t\\N\t\\\\N\t").unwrap();
     }
     sql.push_str("\\.\n");
     let stats = Dump::parse(&sql).unwrap();

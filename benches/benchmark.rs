@@ -1,5 +1,6 @@
 #[cfg(not(feature = "codspeed"))]
 use criterion::{black_box, criterion_group, criterion_main, BenchmarkId, Criterion};
+use std::fmt::Write as _;
 use turso_sqlite::SqliteDialect;
 
 #[cfg(feature = "codspeed")]
@@ -771,7 +772,7 @@ fn bench_insert_rows(criterion: &mut Criterion) {
                 if i > 0 {
                     values.push(',');
                 }
-                values.push_str(&format!("({}, '{}')", i, format_args!("value_{i}")));
+                write!(values, "({}, '{}')", i, format_args!("value_{i}")).unwrap();
             }
             let mut stmt = limbo_conn.prepare(&values).unwrap();
             b.iter(|| {
@@ -849,7 +850,7 @@ fn bench_insert_rows(criterion: &mut Criterion) {
                 if i > 0 {
                     values.push(',');
                 }
-                values.push_str(&format!("({}, '{}')", i, format_args!("value_{i}")));
+                write!(values, "({}, '{}')", i, format_args!("value_{i}")).unwrap();
             }
             let mut stmt = mvcc_conn.prepare(&values).unwrap();
             b.iter(|| {
@@ -917,7 +918,7 @@ fn bench_insert_rows(criterion: &mut Criterion) {
                     if i > 0 {
                         values.push(',');
                     }
-                    values.push_str(&format!("({}, '{}')", i, format_args!("value_{i}")));
+                    write!(values, "({}, '{}')", i, format_args!("value_{i}")).unwrap();
                 }
                 let mut stmt = sqlite_conn.prepare(&values).unwrap();
                 b.iter(|| {
@@ -1151,7 +1152,7 @@ fn generate_inserts_per_connection(
 fn generate_batch_insert(start: i64, num: usize) -> String {
     let mut inserts = String::from("INSERT INTO test (x) VALUES ");
     for i in 0..num {
-        inserts.push_str(&format!("({})", start + i as i64));
+        write!(inserts, "({})", start + i as i64).unwrap();
         if i < num - 1 {
             inserts.push(',');
         }

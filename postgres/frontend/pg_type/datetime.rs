@@ -27,6 +27,7 @@ use calendar::{
 pub(crate) use functions::register_datetime_functions;
 use input::{DateTimeError, Decoded};
 pub(crate) use operators::{register_date_operator_functions, DateOperator};
+use std::fmt::Write as _;
 use std::sync::Arc;
 use turso_core::ast;
 use turso_core::types::{Conversion, Order, TextInput, TextOutput, TextOutputFn, Type};
@@ -348,11 +349,11 @@ fn timestamp_to_text(micros: i64, separator: char, zone: Option<&str>) -> Option
 
 fn push_date(text: &mut String, tm: &Tm) {
     let year = if tm.year > 0 { tm.year } else { -(tm.year - 1) };
-    text.push_str(&format!("{year:04}-{:02}-{:02}", tm.mon, tm.mday));
+    write!(text, "{year:04}-{:02}-{:02}", tm.mon, tm.mday).unwrap();
 }
 
 fn push_time(text: &mut String, tm: &Tm, fsec: i32) {
-    text.push_str(&format!("{:02}:{:02}:{:02}", tm.hour, tm.min, tm.sec));
+    write!(text, "{:02}:{:02}:{:02}", tm.hour, tm.min, tm.sec).unwrap();
     if fsec != 0 {
         text.push_str(format!(".{fsec:06}").trim_end_matches('0'));
     }

@@ -27,6 +27,7 @@ use crate::vdbe::affinity::Affinity;
 use crate::vdbe::CursorID;
 use crate::{turso_assert, turso_debug_assert};
 use smallvec::SmallVec;
+use std::fmt::Write as _;
 
 /// Simple view structure for non-materialized views
 #[derive(Debug, Clone)]
@@ -6850,7 +6851,7 @@ impl BTreeTable {
                 .enumerate()
                 .filter_map(|(position, column)| Some((position, column.identity?))),
         );
-        sql.push_str(&format!("CREATE TABLE {} (", quote_ident(name)));
+        write!(sql, "CREATE TABLE {} (", quote_ident(name)).unwrap();
         let needs_pk_inline = self.primary_key_placement == Some(ConstraintPlacement::Column)
             && self.primary_key_columns.len() == 1
             && self

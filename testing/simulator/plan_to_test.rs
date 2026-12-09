@@ -10,6 +10,7 @@ use anyhow::{Result, bail};
 use regex::Regex;
 use std::collections::BTreeSet;
 use std::env;
+use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 
@@ -164,11 +165,11 @@ fn generate_test(content: &str, sql_path: &str) -> Result<String> {
 
     // Test function
     code.push_str("#[turso_macros::test]\n");
-    code.push_str(&format!("fn {test_fn_name}(tmp_db: TempDatabase) {{\n"));
+    writeln!(code, "fn {test_fn_name}(tmp_db: TempDatabase) {{").unwrap();
 
     // Create connections
     code.push_str("    let mut connections: Vec<Arc<Connection>> = Vec::new();\n");
-    code.push_str(&format!("    for _ in 0..{num_connections} {{\n"));
+    writeln!(code, "    for _ in 0..{num_connections} {{").unwrap();
     code.push_str("        connections.push(tmp_db.connect_limbo());\n");
     code.push_str("    }\n\n");
 
@@ -178,25 +179,28 @@ fn generate_test(content: &str, sql_path: &str) -> Result<String> {
             PlanAction::Sql(stmt) => {
                 let escaped_sql = escape_sql_string(&stmt.sql);
                 let connection = stmt.connection;
-                code.push_str(&format!("    // Connection {connection}\n"));
-                code.push_str(&format!(
+                writeln!(code, "    // Connection {connection}").unwrap();
+                write!(
+                    code,
                     "    let _ = connections[{connection}].execute(\"{escaped_sql}\");\n\n"
-                ));
+                )
+                .unwrap();
             }
             PlanAction::ReopenDatabase => {
                 code.push_str("    // REOPEN_DATABASE - reopen database for all connections\n");
                 code.push_str("    drop(connections);\n");
                 code.push_str("    let tmp_db = TempDatabase::new_with_existent(&tmp_db.path);\n");
                 code.push_str("    let mut connections: Vec<Arc<Connection>> = Vec::new();\n");
-                code.push_str(&format!("    for _ in 0..{num_connections} {{\n"));
+                writeln!(code, "    for _ in 0..{num_connections} {{").unwrap();
                 code.push_str("        connections.push(tmp_db.connect_limbo());\n");
                 code.push_str("    }\n\n");
             }
             PlanAction::Disconnect { connection } => {
-                code.push_str(&format!("    // DISCONNECT connection {connection}\n"));
-                code.push_str(&format!(
+                writeln!(code, "    // DISCONNECT connection {connection}").unwrap();
+                write!(
+code,
                     "    drop(std::mem::replace(&mut connections[{connection}], tmp_db.connect_limbo()));\n\n"
-                ));
+                ).unwrap();
             }
         }
     }

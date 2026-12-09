@@ -5563,10 +5563,10 @@ pub(crate) fn pg_get_constraintdef(conn: &Connection, target_oid: i64) -> Option
             let on_update = ref_act_to_char(&fk.on_update);
             let on_delete = ref_act_to_char(&fk.on_delete);
             if on_update != "a" {
-                def.push_str(&format!(" ON UPDATE {}", ref_act_to_sql(on_update)));
+                write!(def, " ON UPDATE {}", ref_act_to_sql(on_update)).unwrap();
             }
             if on_delete != "a" {
-                def.push_str(&format!(" ON DELETE {}", ref_act_to_sql(on_delete)));
+                write!(def, " ON DELETE {}", ref_act_to_sql(on_delete)).unwrap();
             }
             def
         }

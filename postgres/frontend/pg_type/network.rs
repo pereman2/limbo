@@ -8,6 +8,7 @@
 use super::{FormatName, RegisteredType};
 use crate::error::sqlstate_error;
 use std::cmp::Ordering;
+use std::fmt::Write as _;
 use std::hash::{Hash, Hasher};
 use turso_core::ast;
 use turso_core::type_ordering::{OrderingDef, TypeOrdering};
@@ -201,7 +202,7 @@ pub(super) fn network_out(src: &InetStruct, is_cidr: bool) -> Result<String> {
     };
 
     if is_cidr && !tmp.contains('/') {
-        tmp.push_str(&format!("/{}", src.bits));
+        write!(tmp, "/{}", src.bits).unwrap();
     }
 
     Ok(tmp)
@@ -946,7 +947,7 @@ fn inet_net_ntop_ipv4(src: &[u8], bits: i32) -> Option<String> {
 
     /* don't print masklen if 32 bits */
     if bits != 32 {
-        dst.push_str(&format!("/{bits}"));
+        write!(dst, "/{bits}").unwrap();
     }
 
     Some(dst)
@@ -997,7 +998,7 @@ fn inet_cidr_ntop_ipv4(src: &[u8], bits: i32) -> Option<String> {
     }
 
     /* Format CIDR /width. */
-    dst.push_str(&format!("/{bits}"));
+    write!(dst, "/{bits}").unwrap();
     Some(dst)
 }
 
@@ -1091,17 +1092,19 @@ fn inet_cidr_ntop_ipv6(src: &[u8], bits: i32) -> Option<String> {
                 if !outbuf.is_empty() {
                     outbuf.push(':');
                 }
-                outbuf.push_str(&format!(
+                write!(
+                    outbuf,
                     "{:x}",
                     u32::from(s[at]) * 256 + u32::from(s[at + 1])
-                ));
+                )
+                .unwrap();
                 at += 2;
             }
             p += 1;
         }
     }
     /* Format CIDR /width. */
-    outbuf.push_str(&format!("/{bits}"));
+    write!(outbuf, "/{bits}").unwrap();
     Some(outbuf)
 }
 
@@ -1180,7 +1183,7 @@ fn inet_net_ntop_ipv6(src: &[u8], bits: i32) -> Option<String> {
             tmp.push_str(&decoct(&src[12..], 4));
             break;
         }
-        tmp.push_str(&format!("{word:x}"));
+        write!(tmp, "{word:x}").unwrap();
     }
 
     /* Was it a trailing run of 0x00's? */
@@ -1189,7 +1192,7 @@ fn inet_net_ntop_ipv6(src: &[u8], bits: i32) -> Option<String> {
     }
 
     if bits != -1 && bits != 128 {
-        tmp.push_str(&format!("/{bits}"));
+        write!(tmp, "/{bits}").unwrap();
     }
 
     Some(tmp)

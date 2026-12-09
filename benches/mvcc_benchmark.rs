@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 #[cfg(not(feature = "codspeed"))]
@@ -268,7 +269,7 @@ fn build_huge_multi_write(rows: usize) -> String {
             .collect::<Vec<_>>()
             .join(", ");
         // (payload..., rank, off)
-        values.push_str(&format!("({payload}, 0, {off})"));
+        write!(values, "({payload}, 0, {off})").unwrap();
     }
     format!(
         "WITH metadata_values AS (SELECT max_row_number, latest_op_timestamp FROM metadata), \
@@ -300,7 +301,7 @@ fn ghost_insert_sql(pending: i64, placement: GhostPlacement) -> String {
             // (out of the measured index probe's forward path).
             GhostPlacement::RowidProbe => (GHOST_ROWID_BASE + j, j + 1),
         };
-        values.push_str(&format!("({rowid}, {seq}, {payload}, 0, {seq}, 0, 0)"));
+        write!(values, "({rowid}, {seq}, {payload}, 0, {seq}, 0, 0)").unwrap();
     }
     format!(
         "INSERT INTO core (rowid_pk, seq, {col_list}, rank, row_number, created_ts, modified_ts) \

@@ -9,6 +9,7 @@
 
 #[cfg(not(feature = "codspeed"))]
 use criterion::{criterion_group, criterion_main, Criterion};
+use std::fmt::Write as _;
 
 #[cfg(feature = "codspeed")]
 use codspeed_criterion_compat::{criterion_group, criterion_main, Criterion};
@@ -255,7 +256,7 @@ fn insert_rows(conn: &Arc<Connection>, db: &Arc<Database>, from: usize, to: usiz
             if j > i {
                 sql.push(',');
             }
-            sql.push_str(&format!("({j}, {j})"));
+            write!(sql, "({j}, {j})").unwrap();
         }
         exec(conn, db, &sql);
         i = end;

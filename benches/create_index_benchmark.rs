@@ -31,6 +31,7 @@
 use criterion::{
     criterion_group, criterion_main, BenchmarkId, Criterion, SamplingMode, Throughput,
 };
+use std::fmt::Write as _;
 use turso_sqlite::SqliteDialect;
 
 #[cfg(feature = "codspeed")]
@@ -161,7 +162,7 @@ fn populate_turso(db: &Arc<Database>, conn: &Arc<turso_core::Connection>, row_co
             }
             // Pseudo-random val so index keys are not pre-sorted.
             let val = (j as i64).wrapping_mul(2654435761) & 0x7fff_ffff;
-            sql.push_str(&format!("({j}, {val}, 'payload_{j}')"));
+            write!(sql, "({j}, {val}, 'payload_{j}')").unwrap();
         }
         exec_turso(conn, db, &sql);
         i = end;
@@ -188,7 +189,7 @@ fn populate_rusqlite(conn: &rusqlite::Connection, row_count: usize) {
                 sql.push(',');
             }
             let val = (j as i64).wrapping_mul(2654435761) & 0x7fff_ffff;
-            sql.push_str(&format!("({j}, {val}, 'payload_{j}')"));
+            write!(sql, "({j}, {val}, 'payload_{j}')").unwrap();
         }
         conn.execute(&sql, []).unwrap();
         i = end;

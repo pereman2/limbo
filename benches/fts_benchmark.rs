@@ -12,6 +12,7 @@
 
 #[cfg(not(feature = "codspeed"))]
 use criterion::{criterion_group, criterion_main, BatchSize, BenchmarkId, Criterion};
+use std::fmt::Write as _;
 use turso_core::NamespaceId;
 use turso_sqlite::SqliteDialect;
 
@@ -142,9 +143,9 @@ fn setup_fts_db(temp_dir: &TempDir, row_count: usize) -> Arc<Database> {
                 3 => "architecture",
                 _ => "design",
             };
-            sql.push_str(&format!(
+            write!(sql,
                 "({i}, '{word_a} document {i}', 'This is the body of document {i} about {word_a} and {word_b} with additional text for realistic content size')"
-            ));
+            ).unwrap();
         }
         conn.execute(&sql).unwrap();
     }
@@ -410,9 +411,9 @@ fn bench_fts_insert_then_query(criterion: &mut Criterion) {
                                 sql.push(',');
                             }
                             let id = c + j;
-                            sql.push_str(&format!(
+                            write!(sql,
                                 "({id}, 'new document {id}', 'freshly inserted content about database systems')"
-                            ));
+                            ).unwrap();
                         }
                         counter.set(c + 10);
                         conn.execute(&sql).unwrap();
@@ -568,9 +569,11 @@ fn bench_fts_large_merge_boundary(criterion: &mut Criterion) {
                         sql.push(',');
                     }
                     let id = first_id + offset;
-                    sql.push_str(&format!(
+                    write!(
+                        sql,
                         "({id}, 'document {id}', 'database content for merged document {id}')"
-                    ));
+                    )
+                    .unwrap();
                 }
                 sql
             })

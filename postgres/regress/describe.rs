@@ -11,6 +11,7 @@
 //! a server gap to burn down, not a harness failure.
 
 use anyhow::Result;
+use std::fmt::Write as _;
 
 use crate::Session;
 
@@ -31,7 +32,7 @@ pub(crate) fn run(
         "sv" => show_view(session, pattern, out)?,
         "sf" => show_function(session, pattern, out)?,
         _ => {
-            out.push_str(&format!("invalid command \\{name}\n"));
+            writeln!(out, "invalid command \\{name}").unwrap();
             return Ok(false);
         }
     }
@@ -119,7 +120,7 @@ fn render(
 
     if let Some(title) = title {
         let indent = total.saturating_sub(title.chars().count()) / 2;
-        out.push_str(&format!("{}{title}\n", " ".repeat(indent)));
+        writeln!(out, "{}{title}", " ".repeat(indent)).unwrap();
     }
 
     let header: Vec<String> = headers
@@ -150,7 +151,7 @@ fn render(
 
     if row_count {
         let n = rows.len();
-        out.push_str(&format!("({n} row{})\n", if n == 1 { "" } else { "s" }));
+        writeln!(out, "({n} row{})", if n == 1 { "" } else { "s" }).unwrap();
     }
     for footer in footers {
         out.push_str(footer);
@@ -234,7 +235,7 @@ fn describe_relation(
         return Ok(false);
     };
     if rels.is_empty() {
-        out.push_str(&format!("Did not find any relation named \"{pattern}\".\n"));
+        writeln!(out, "Did not find any relation named \"{pattern}\".").unwrap();
         return Ok(false);
     }
     for rel in rels {
@@ -676,11 +677,11 @@ fn show_view(session: &mut Session, pattern: Option<&str>, out: &mut String) -> 
         return Ok(());
     };
     if views.is_empty() {
-        out.push_str(&format!("Did not find any view named \"{pattern}\".\n"));
+        writeln!(out, "Did not find any view named \"{pattern}\".").unwrap();
         return Ok(());
     }
     for v in &views {
-        out.push_str(&format!("CREATE OR REPLACE VIEW {}.{} AS\n", v[0], v[1]));
+        writeln!(out, "CREATE OR REPLACE VIEW {}.{} AS", v[0], v[1]).unwrap();
         let def = v[2].trim_end().trim_end_matches(';');
         out.push_str(def);
         out.push('\n');
@@ -704,7 +705,7 @@ fn show_function(session: &mut Session, pattern: Option<&str>, out: &mut String)
         return Ok(());
     };
     if funcs.is_empty() {
-        out.push_str(&format!("Did not find any function named \"{pattern}\".\n"));
+        writeln!(out, "Did not find any function named \"{pattern}\".").unwrap();
         return Ok(());
     }
     for f in &funcs {

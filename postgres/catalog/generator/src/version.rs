@@ -18,6 +18,7 @@
 //! generator that gives the same statements and values.
 
 use crate::SqlValue;
+use std::fmt::Write as _;
 
 /// The version of the built-in rows of a table that has `create_sql` and `index_sql`, and
 /// whose rows are `rows`.
@@ -39,9 +40,9 @@ fn canonical_text(create_sql: &str, index_sql: &[String], rows: &[Vec<SqlValue>]
         for value in row {
             match value {
                 SqlValue::Null => text.push('N'),
-                SqlValue::Integer(integer) => text.push_str(&format!("I{integer}")),
-                SqlValue::Real(real) => text.push_str(&format!("R{real:?}")),
-                SqlValue::Text(value) => text.push_str(&format!("T{}:{value}", value.len())),
+                SqlValue::Integer(integer) => write!(text, "I{integer}").unwrap(),
+                SqlValue::Real(real) => write!(text, "R{real:?}").unwrap(),
+                SqlValue::Text(value) => write!(text, "T{}:{value}", value.len()).unwrap(),
             }
             text.push(',');
         }

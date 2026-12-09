@@ -18,6 +18,7 @@
 //! with example statements, so one root cause reads as one group.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use turso_pg_client::{BackendEvent, ConnParams, PgConn};
 
@@ -273,21 +274,18 @@ fn generated_statement(
                 format!("SELECT {}", generated_expr(r, pools, 3, &columns))
             };
             if table.is_some() || r.one_in(4) {
-                stmt.push_str(&format!(" FROM {table_name}"));
+                write!(stmt, " FROM {table_name}").unwrap();
                 if r.one_in(2) {
-                    stmt.push_str(&format!(" WHERE {}", generated_expr(r, pools, 2, &columns)));
+                    write!(stmt, " WHERE {}", generated_expr(r, pools, 2, &columns)).unwrap();
                 }
                 if r.one_in(4) {
-                    stmt.push_str(&format!(" GROUP BY {}", pick_owned(r, &columns)));
+                    write!(stmt, " GROUP BY {}", pick_owned(r, &columns)).unwrap();
                 }
                 if r.one_in(4) {
-                    stmt.push_str(&format!(
-                        " ORDER BY {}",
-                        generated_expr(r, pools, 1, &columns)
-                    ));
+                    write!(stmt, " ORDER BY {}", generated_expr(r, pools, 1, &columns)).unwrap();
                 }
                 if r.one_in(4) {
-                    stmt.push_str(&format!(" LIMIT {}", generated_leaf(r, &[])));
+                    write!(stmt, " LIMIT {}", generated_leaf(r, &[])).unwrap();
                 }
             }
             (Case::of(stmt), None)

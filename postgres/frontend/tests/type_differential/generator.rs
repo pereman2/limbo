@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use turso_pg_catalog::{PgOperator, PgProc, PgType, PG_OPERATOR, PG_PROC, PG_TYPE};
 
 pub struct Lcg(pub u64);
@@ -403,7 +404,7 @@ impl Generator {
             // tursopg does not. That is not a question of types, so the
             // second table gets a different name.
             if second != alias.as_deref().unwrap_or("ty") {
-                from.push_str(&format!(", ty AS {second}"));
+                write!(from, ", ty AS {second}").unwrap();
             }
         }
         Case { from }

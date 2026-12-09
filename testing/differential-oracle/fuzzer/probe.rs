@@ -19,6 +19,7 @@
 //! line; lines starting with `--` are skipped. The exit code is 1 when any
 //! statement diverged or the final table contents differ, 0 otherwise.
 
+use std::fmt::Write as _;
 use std::io::Read;
 
 use anyhow::Result;
@@ -35,7 +36,7 @@ fn brief(result: &QueryResult) -> String {
                 if i > 0 {
                     out.push_str(", ");
                 }
-                out.push_str(&format!("{:?}", row.0));
+                write!(out, "{:?}", row.0).unwrap();
             }
             if rows.len() > 4 {
                 out.push_str(", ...");

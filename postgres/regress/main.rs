@@ -41,6 +41,7 @@
 mod describe;
 
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::io::{BufReader, BufWriter, Read as _, Write as _};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -647,9 +648,11 @@ impl Session {
                 let parent = self.active();
                 let arg = self.meta_args(rest).join(" ");
                 let value = parse_bool(&arg).unwrap_or_else(|| {
-                    out.push_str(&format!(
-                        "unrecognized value \"{arg}\" for \"\\if expression\": Boolean expected\n"
-                    ));
+                    writeln!(
+                        out,
+                        "unrecognized value \"{arg}\" for \"\\if expression\": Boolean expected"
+                    )
+                    .unwrap();
                     false
                 });
                 self.cond.push(CondFrame {
@@ -741,7 +744,7 @@ impl Session {
                         self.opts.null_display.clone_from(value);
                     }
                     _ => {
-                        out.push_str(&format!("\\pset: unsupported option: {rest}\n"));
+                        writeln!(out, "\\pset: unsupported option: {rest}").unwrap();
                         ok = false;
                     }
                 }
@@ -795,7 +798,7 @@ impl Session {
                 ok = describe::run(self, name, &args, out)?;
             }
             _ => {
-                out.push_str(&format!("invalid command \\{name}\n"));
+                writeln!(out, "invalid command \\{name}").unwrap();
                 ok = false;
             }
         }
@@ -851,7 +854,7 @@ impl Session {
                             self.finish_copy_in(out)
                         }
                         Err(e) => {
-                            out.push_str(&format!("{target}: {e}\n"));
+                            writeln!(out, "{target}: {e}").unwrap();
                             self.finish_copy_in(out)
                         }
                     }
@@ -1336,7 +1339,7 @@ impl Table {
         }
 
         let n = self.rows.len();
-        out.push_str(&format!("({n} row{})\n\n", if n == 1 { "" } else { "s" }));
+        write!(out, "({n} row{})\n\n", if n == 1 { "" } else { "s" }).unwrap();
     }
 
     /// `\x` expanded format: one `-[ RECORD n ]` block per row, field names
@@ -1362,15 +1365,17 @@ impl Table {
         for (n, row) in self.rows.iter().enumerate() {
             let label = format!("-[ RECORD {} ]", n + 1);
             let left_pad = (name_width + 1).saturating_sub(label.chars().count());
-            out.push_str(&format!(
-                "{label}{}+{}\n",
+            writeln!(
+                out,
+                "{label}{}+{}",
                 "-".repeat(left_pad),
                 "-".repeat(value_width + 1)
-            ));
+            )
+            .unwrap();
             for (col, value) in self.columns.iter().zip(row) {
                 let v = value.as_deref().unwrap_or(&opts.null_display);
                 let pad = " ".repeat(name_width - col.name.chars().count());
-                out.push_str(&format!("{}{pad} | {v}\n", col.name));
+                writeln!(out, "{}{pad} | {v}", col.name).unwrap();
             }
         }
         out.push('\n');
@@ -1414,7 +1419,7 @@ fn parse_data_row(body: &[u8]) -> Result<Vec<Option<String>>> {
 fn format_error(fields: &HashMap<u8, String>, query: &str, opts: &RenderOpts, out: &mut String) {
     let severity = fields.get(&b'S').map(String::as_str).unwrap_or("ERROR");
     let message = fields.get(&b'M').map(String::as_str).unwrap_or("");
-    out.push_str(&format!("{severity}:  {message}\n"));
+    writeln!(out, "{severity}:  {message}").unwrap();
 
     if let Some(pos) = fields.get(&b'P').and_then(|p| p.parse::<usize>().ok()) {
         let chars: Vec<char> = query.chars().collect();
@@ -1433,8 +1438,8 @@ fn format_error(fields: &HashMap<u8, String>, query: &str, opts: &RenderOpts, ou
             .collect();
         let prefix = format!("LINE {line_no}: ");
         let caret_col = prefix.chars().count() + (pos0 - line_start);
-        out.push_str(&format!("{prefix}{line}\n"));
-        out.push_str(&format!("{}^\n", " ".repeat(caret_col)));
+        writeln!(out, "{prefix}{line}").unwrap();
+        writeln!(out, "{}^", " ".repeat(caret_col)).unwrap();
     }
 
     let show_context = match opts.show_context {
@@ -1447,7 +1452,7 @@ fn format_error(fields: &HashMap<u8, String>, query: &str, opts: &RenderOpts, ou
             continue;
         }
         if let Some(text) = fields.get(&field) {
-            out.push_str(&format!("{label}:  {text}\n"));
+            writeln!(out, "{label}:  {text}").unwrap();
         }
     }
 }

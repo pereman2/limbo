@@ -9,6 +9,7 @@
 
 use crate::bki::Catalog;
 use crate::pinned::PinRule;
+use std::fmt::Write as _;
 
 /// The oids of `pin_oids.h`.
 pub(crate) struct PinOids {
@@ -132,7 +133,8 @@ pub(crate) fn emit(code: &mut String, oids: &PinOids, rule: &PinRule) {
         public_namespace: _,
         database_catalog,
     } = rule;
-    code.push_str(&format!(
+    write!(
+        code,
         "
 /// PostgreSQL's `FirstGenbkiObjectId`: `genbki.pl` gives the oids from here
 /// on to the rows that have no oid in the catalog data files. A smaller oid
@@ -160,7 +162,8 @@ pub const PIN_RULE: PinRule = PinRule {{
     database_catalog: {database_catalog},
 }};
 "
-    ));
+    )
+    .unwrap();
 }
 
 #[cfg(test)]

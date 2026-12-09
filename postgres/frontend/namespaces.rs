@@ -19,6 +19,7 @@
 //! `pg_catalog` is the root namespace of core, which has the id 0, and its
 //! oid is 11. It is the one namespace whose id is not its oid.
 
+use std::fmt::Write as _;
 use turso_core::namespace::NamespaceId;
 use turso_core::schema::Schema;
 use turso_core::{
@@ -65,7 +66,7 @@ fn namespace_rows_query(schema: &Schema) -> Option<String> {
     let mut query = format!("SELECT oid, nspname FROM {}", PgNamespace::NAME);
     if schema.has_table(NamespaceId::ROOT, TOMBSTONE_TABLE_NAME) {
         let tombstones = catalog::<PgNamespace>().select_tombstones_sql();
-        query.push_str(&format!(" UNION ALL SELECT key1, NULL FROM ({tombstones})"));
+        write!(query, " UNION ALL SELECT key1, NULL FROM ({tombstones})").unwrap();
     }
     Some(query)
 }

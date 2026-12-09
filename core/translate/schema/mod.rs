@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 mod sqlite_schema_alter_rows;
 mod sqlite_schema_rows;
 
@@ -3326,13 +3327,10 @@ fn enum_type_sql<'a>(
         if position > 0 {
             text.push_str(", ");
         }
-        text.push_str(&format!(
-            "'{}'",
-            crate::util::escape_sql_string_literal(label)
-        ));
+        write!(text, "'{}'", crate::util::escape_sql_string_literal(label)).unwrap();
         match id {
             EnumLabelId::Unnumbered => {}
-            EnumLabelId::Known(id) => text.push_str(&format!(" = {id}")),
+            EnumLabelId::Known(id) => write!(text, " = {id}").unwrap(),
             EnumLabelId::Provided(at) => {
                 text.push_str(" = ");
                 pieces.push(TypeSqlPiece::Text(std::mem::take(&mut text)));
@@ -3342,7 +3340,7 @@ fn enum_type_sql<'a>(
     }
     text.push(')');
     if let Some(identity) = identity {
-        text.push_str(&format!(" IDENTITY {identity}"));
+        write!(text, " IDENTITY {identity}").unwrap();
     }
     pieces.push(TypeSqlPiece::Text(text));
     pieces
@@ -3484,16 +3482,16 @@ pub fn translate_create_domain(
     let sql = {
         let mut s = format!("CREATE DOMAIN {normalized_name} AS {base_type}");
         if let Some(ref def) = default {
-            s.push_str(&format!(" DEFAULT {def}"));
+            write!(s, " DEFAULT {def}").unwrap();
         }
         if not_null {
             s.push_str(" NOT NULL");
         }
         for c in constraints {
             if let Some(ref name) = c.name {
-                s.push_str(&format!(" CONSTRAINT {name}"));
+                write!(s, " CONSTRAINT {name}").unwrap();
             }
-            s.push_str(&format!(" CHECK ({})", c.check));
+            write!(s, " CHECK ({})", c.check).unwrap();
         }
         s
     };

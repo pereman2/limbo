@@ -14,6 +14,7 @@
 
 #[cfg(not(feature = "codspeed"))]
 use criterion::{black_box, criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
+use std::fmt::Write as _;
 use turso_sqlite::SqliteDialect;
 
 #[cfg(feature = "codspeed")]
@@ -74,7 +75,7 @@ fn build_insert(rows: usize) -> String {
             if c > 0 {
                 sql.push(',');
             }
-            sql.push_str(&format!("?{p}"));
+            write!(sql, "?{p}").unwrap();
             p += 1;
         }
         sql.push(')');

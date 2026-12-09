@@ -17,6 +17,7 @@
 
 use divan::{black_box, AllocProfiler, Bencher};
 use mimalloc::MiMalloc;
+use std::fmt::Write as _;
 use std::sync::Arc;
 use turso_core::{ConnectOpts, Connection, Database, MemoryIO, SessionRole, StepResult};
 use turso_sqlite::SqliteDialect;
@@ -180,7 +181,7 @@ fn select_star_wide_table(bencher: Bencher, cols: usize) {
     let (db, conn) = setup();
     let mut ddl = String::from("CREATE TABLE wide (id INTEGER PRIMARY KEY");
     for c in 0..cols {
-        ddl.push_str(&format!(", c{c} INTEGER"));
+        write!(ddl, ", c{c} INTEGER").unwrap();
     }
     ddl.push(')');
     execute(&db, &conn, &ddl);
@@ -223,11 +224,13 @@ fn join_chain(bencher: Bencher, tables: usize) {
     let names = ["users", "orders", "products", "categories"];
     let mut sql = format!("SELECT t0.id FROM {} t0", names[0]);
     for i in 1..tables {
-        sql.push_str(&format!(
+        write!(
+            sql,
             " JOIN {} t{i} ON t{i}.id = t{}.id",
             names[i % names.len()],
             i - 1
-        ));
+        )
+        .unwrap();
     }
     sql.push_str(" WHERE t0.id = ?");
     bench_prepare(bencher, &sql);
@@ -307,10 +310,7 @@ fn subquery_two_correlated_wide_join(bencher: Bencher, tables: usize) {
 
     let mut sql = String::from("SELECT t0.id FROM wide_outer_0 t0");
     for i in 1..tables {
-        sql.push_str(&format!(
-            " JOIN wide_outer_{i} t{i} ON t{i}.k = t{}.k",
-            i - 1
-        ));
+        write!(sql, " JOIN wide_outer_{i} t{i} ON t{i}.k = t{}.k", i - 1).unwrap();
     }
     sql.push_str(
         " WHERE t0.v < (SELECT avg(a.v) FROM wide_inner_avg a WHERE a.k = t0.k) \
@@ -374,7 +374,7 @@ fn compound_union_all(bencher: Bencher, arms: usize) {
         if i > 0 {
             sql.push_str(" UNION ALL ");
         }
-        sql.push_str(&format!("SELECT {i} AS n, 'arm{i}' AS label"));
+        write!(sql, "SELECT {i} AS n, 'arm{i}' AS label").unwrap();
     }
     bench_prepare(bencher, &sql);
 }

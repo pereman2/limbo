@@ -6051,7 +6051,7 @@ world""#,
         // Generate a large JSON with many elements
         let mut large_array = String::from("[");
         for i in 0..1000 {
-            large_array.push_str(&format!("{i}"));
+            write!(large_array, "{i}").unwrap();
             if i < 999 {
                 large_array.push(',');
             }

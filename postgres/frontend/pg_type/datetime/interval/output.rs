@@ -3,6 +3,7 @@
 
 use super::super::calendar::{USECS_PER_HOUR, USECS_PER_MINUTE, USECS_PER_SEC};
 use super::Interval;
+use std::fmt::Write as _;
 use turso_core::{Result, Value};
 
 pub(super) fn interval_output(value: &Value) -> Result<String> {
@@ -35,10 +36,7 @@ pub(crate) fn interval_text(interval: Interval) -> String {
         if is_before && value > 0 {
             text.push('+');
         }
-        text.push_str(&format!(
-            "{value} {unit}{}",
-            if value != 1 { "s" } else { "" }
-        ));
+        write!(text, "{value} {unit}{}", if value != 1 { "s" } else { "" }).unwrap();
         is_before = value < 0;
         is_zero = false;
     }
@@ -53,12 +51,14 @@ pub(crate) fn interval_text(interval: Interval) -> String {
         } else if is_before {
             text.push('+');
         }
-        text.push_str(&format!(
+        write!(
+            text,
             "{:02}:{:02}:{:02}",
             fields.hour.unsigned_abs(),
             fields.min.unsigned_abs(),
             fields.sec.unsigned_abs()
-        ));
+        )
+        .unwrap();
         if fields.usec != 0 {
             text.push_str(format!(".{:06}", fields.usec.unsigned_abs()).trim_end_matches('0'));
         }
