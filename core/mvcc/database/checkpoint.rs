@@ -3275,10 +3275,7 @@ impl<Clock: LogicalClock, A: ConcurrentAllocator> CheckpointStateMachine<Clock, 
                     // and the log truncate drops the records that the frame replaces. So the
                     // frame must be durable even under NORMAL, where a pager commit does not
                     // fsync the WAL.
-                    let commit_sync_mode = match self.sync_mode {
-                        SyncMode::Normal => SyncMode::Full,
-                        sync_mode => sync_mode,
-                    };
+                    let commit_sync_mode = SyncMode::Full;
                     match self.pager.commit_tx(
                         &self.connection,
                         commit_sync_mode,

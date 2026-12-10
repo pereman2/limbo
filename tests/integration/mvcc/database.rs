@@ -14505,3 +14505,64 @@ fn statements_of_a_connection_wait_for_the_auto_checkpoint_of_its_commit() {
         }
     }
 }
+
+/// Probe: a checkpoint on a synchronous=OFF connection fails after its pager commit, then a
+/// checkpoint on a `later_sync` connection truncates the log.
+fn probe_failed_off_checkpoint(later_sync: &str) -> Vec<Vec<Value>> {
+    let db_path = format!("mvcc-probe-failed-off-{later_sync}.db");
+    let io = Arc::new(UnreliableIo::new());
+    let (db, writer) = open_passive_db_with_checkpointed_table(&io, &db_path);
+    let reader = db.connect(ConnectOpts::new(SessionRole::Superuser)).unwrap();
+    reader.execute("BEGIN").unwrap();
+    assert!(get_rows(&reader, "SELECT x FROM t").is_empty());
+    writer.execute("PRAGMA synchronous = FULL").unwrap();
+    writer.execute("INSERT INTO t VALUES (42)").unwrap();
+    assert!(!io.has_unsynced_writes(&format!("{db_path}-log")));
+    let failed = db.connect(ConnectOpts::new(SessionRole::Superuser)).unwrap();
+    failed.execute("PRAGMA synchronous = OFF").unwrap();
+    failed.set_failure_injector(Some(FixedFailureInjector::new([(
+        CheckpointYieldPoint::AfterDurableBoundaryAdvanced.point(),
+        LimboError::TxError("synthetic".to_string()),
+    )])));
+    assert!(failed.execute("PRAGMA wal_checkpoint(PASSIVE)").is_err());
+    let other = db.connect(ConnectOpts::new(SessionRole::Superuser)).unwrap();
+    other.execute(format!("PRAGMA synchronous = {later_sync}")).unwrap();
+    let ck = get_rows(&other, "PRAGMA wal_checkpoint(PASSIVE)");
+    eprintln!("{later_sync}: checkpoint {ck:?}");
+    let (_dir, recovered) = io
+        .crash_keeping_unsynced_and_recover(&db_path, &["-log"], passive_opts())
+        .unwrap();
+    get_rows(&recovered, "SELECT x FROM t")
+}
+
+#[test]
+fn probe_failed_off_checkpoint_then_full() {
+    assert_eq!(probe_failed_off_checkpoint("FULL"), vec![vec![Value::from_i64(42)]]);
+}
+
+#[test]
+fn probe_failed_off_checkpoint_then_normal() {
+    assert_eq!(probe_failed_off_checkpoint("NORMAL"), vec![vec![Value::from_i64(42)]]);
+}
+
+/// Probe: a checkpoint on a synchronous=OFF connection succeeds and truncates the log that holds
+/// a FULL commit.
+#[test]
+fn probe_off_checkpoint_truncates_full_row() {
+    let db_path = "mvcc-probe-off-ck.db";
+    let io = Arc::new(UnreliableIo::new());
+    let (db, writer) = open_passive_db_with_checkpointed_table(&io, db_path);
+    let reader = db.connect(ConnectOpts::new(SessionRole::Superuser)).unwrap();
+    reader.execute("BEGIN").unwrap();
+    assert!(get_rows(&reader, "SELECT x FROM t").is_empty());
+    let full = db.connect(ConnectOpts::new(SessionRole::Superuser)).unwrap();
+    full.execute("PRAGMA synchronous = FULL").unwrap();
+    full.execute("INSERT INTO t VALUES (42)").unwrap();
+    assert!(!io.has_unsynced_writes(&format!("{db_path}-log")));
+    writer.execute("PRAGMA synchronous = OFF").unwrap();
+    writer.execute("PRAGMA wal_checkpoint(PASSIVE)").unwrap();
+    let (_dir, recovered) = io
+        .crash_keeping_unsynced_and_recover(db_path, &["-log"], passive_opts())
+        .unwrap();
+    assert_eq!(get_rows(&recovered, "SELECT x FROM t"), vec![vec![Value::from_i64(42)]]);
+}
