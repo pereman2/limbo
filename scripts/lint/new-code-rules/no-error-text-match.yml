@@ -1,0 +1,36 @@
+# Code that reads the text of an error to choose what to do breaks when
+# someone rewords the message. Autofixer raised this in #11519, #11601, #11805
+# and #12149 (for example, a reworded translator error changed its SQLSTATE).
+# The rule matches `err.to_string().contains(..)` and the forms with
+# starts_with and ends_with, and the same calls with a string literal on a
+# variable named msg, message or *_msg. postgres/frontend/error.rs has many
+# old matches: it gives SQLSTATEs to errors by their text.
+# Tests can assert on the text, so the rule skips test code.
+id: no-error-text-match
+language: rust
+severity: error
+message: "Match the error variant or its SQLSTATE, not the text of its message. If the error has no variant for this case, add one."
+files:
+  - "core/**/*.rs"
+  - "postgres/**/*.rs"
+ignores:
+  - "**/tests/**"
+  - "**/tests.rs"
+  - "**/benches/**"
+rule:
+  any:
+    - pattern: $E.to_string().contains($S)
+    - pattern: $E.to_string().starts_with($S)
+    - pattern: $E.to_string().ends_with($S)
+    - pattern: $M.contains($L)
+    - pattern: $M.starts_with($L)
+    - pattern: $M.ends_with($L)
+  not:
+    matches: in-test-code
+constraints:
+  E:
+    regex: '(^|[^A-Za-z0-9_])([A-Za-z0-9_]*_)?(e|err|error)$|_err\([^)]*\)$'
+  M:
+    regex: '^([A-Za-z0-9_]*_)?(msg|message)$'
+  L:
+    kind: string_literal
