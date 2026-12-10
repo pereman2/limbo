@@ -1,0 +1,26 @@
+name: PR text
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  pr-check:
+    if: github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: ${{ github.event.pull_request.commits + 1 }}
+      - name: Description and commit subjects
+        # The body goes through an environment variable, so that its text is never
+        # part of the shell script.
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          COMMITS: ${{ github.event.pull_request.commits }}
+        run: printf '%s' "$PR_BODY" | scripts/lint/pr-check.py --body-file - --range "HEAD~$COMMITS..HEAD"
