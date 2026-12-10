@@ -1,0 +1,10 @@
+# A bare #[ignore] turns a test off and says nothing about why or when it comes
+# back. Reviewers found ignored tests in #12572 and #13041. Commit 870342a7b7
+# added three.
+id: ignore-has-reason
+language: rust
+severity: error
+message: "Write #[ignore = \"<reason and issue number>\"], or remove the test."
+rule:
+  kind: attribute_item
+  regex: '^#\[\s*ignore\s*\]$'
