@@ -1,0 +1,29 @@
+# A refusal with SQLSTATE 0A000 and the text "... is not supported" has a
+# helper: ParseError::not_supported (postgres/parser/lib.rs) in the parser and
+# error::not_supported (postgres/frontend/error.rs) in the frontend. One helper
+# keeps the text and the SQLSTATE of every refusal the same. Reviewers asked
+# for the helper in #12534 and #12794.
+id: not-supported-helper
+language: rust
+severity: error
+message: "Use ParseError::not_supported(what) in postgres/parser, or error::not_supported(what) in postgres/frontend. The helper adds \" is not supported\" and SQLSTATE 0A000."
+files:
+  - "postgres/**/*.rs"
+rule:
+  kind: call_expression
+  has:
+    field: arguments
+    all:
+      - has:
+          regex: '(^|::)SQLSTATE_FEATURE_NOT_SUPPORTED$'
+      - has:
+          stopBy: end
+          kind: string_literal
+          regex: 'is not supported"$'
+  not:
+    inside:
+      stopBy: end
+      kind: function_item
+      has:
+        field: name
+        regex: '^not_supported$'
