@@ -1,0 +1,20 @@
+# CLAUDE.md: "For an impossible state, use an assertion." An InternalError
+# whose text says that the state cannot happen hides a bug as an error that a
+# caller can ignore. Reviewers raised this in #13072 and #13312.
+# A corrupt database file can reach some states that the text calls
+# impossible. Those states must stay errors (LimboError::Corrupt), not
+# assertions: a reviewer of #13312 found an assertion that user input reaches.
+id: impossible-state-is-assertion
+language: rust
+severity: error
+message: "Use an assertion for an impossible state, as CLAUDE.md asks. If a corrupt file or user input can reach the state, return LimboError::Corrupt or a user error, and remove the words that say it cannot happen."
+rule:
+  kind: call_expression
+  all:
+    - has:
+        field: function
+        regex: '(^|::)InternalError$'
+    - has:
+        stopBy: end
+        kind: string_literal
+        regex: '(?i)cannot (happen|occur)|can never|impossible|unreachable|should never|must never|must not happen|should not happen|never happens?\b'
