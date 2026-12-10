@@ -1,0 +1,22 @@
+# CLAUDE.md asks for `FIXME(pg-<facility>): ` on code that hand-codes a
+# PostgreSQL rule, so that a search for the tag finds every place that a new
+# facility replaces. Reviewers asked for the tag in many PRs (for example
+# #12359, #12382, #12450).
+# The rule also accepts `FIXME(registered-types): `. That tag marks a facility
+# of the engine, not of PostgreSQL: the registry of types in core/. It names
+# the facility that replaces the code, as CLAUDE.md asks.
+# A FIXME with no `(` or `:` after it is prose, such as "the FIXME on X". The
+# rule skips it.
+id: pg-fixme-tag
+language: rust
+severity: error
+message: "Write the comment as FIXME(pg-<facility>): <the PostgreSQL rule that the code hand-codes>. <What replaces the code>."
+files:
+  - "postgres/**/*.rs"
+rule:
+  any:
+    - kind: line_comment
+    - kind: block_comment
+  regex: 'FIXME\s*[(:]'
+  not:
+    regex: 'FIXME\((pg-[a-z0-9-]+|registered-types)\): '
