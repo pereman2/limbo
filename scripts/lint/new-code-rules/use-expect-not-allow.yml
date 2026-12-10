@@ -1,0 +1,25 @@
+# With #[allow(...)], an exception for a lint stays after the code no longer
+# needs it. With #[expect(...)], the compiler reports the attribute then.
+# Commit 56b03be795 made this change for clippy::too_many_arguments (that case
+# has its own rule in scripts/lint/rules/). The tree has many old allow
+# attributes, so this rule checks only new code.
+# #[expect(dead_code)] fails `cargo clippy --all-targets` on an item that only
+# tests use, because the test build uses the item. Write #[cfg(test)] on such
+# an item, or #[cfg_attr(not(test), expect(dead_code))]. This rule does not
+# match an allow inside #[cfg_attr(..)].
+# The rule skips #![allow(dead_code)] on a whole module. Integration tests
+# share such a module (tests/common/mod.rs), and each test binary uses a
+# different part of it, so an expect fails in the binaries that use all of it.
+id: use-expect-not-allow
+language: rust
+severity: error
+message: "Write #[expect(...)] instead of #[allow(...)], so that the compiler reports the attribute when the code no longer needs it. For an item that only tests use, write #[cfg(test)] on the item, or #[cfg_attr(not(test), expect(dead_code))]."
+rule:
+  any:
+    - kind: attribute_item
+    - kind: inner_attribute_item
+  regex: '^#!?\[\s*allow\s*\('
+  not:
+    any:
+      - regex: '^#!?\[\s*allow\s*\(\s*clippy::too_many_arguments\s*\)\s*\]$'
+      - regex: '^#!\[\s*allow\s*\(\s*dead_code\s*\)\s*\]$'

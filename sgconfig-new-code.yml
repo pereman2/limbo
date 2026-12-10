@@ -1,0 +1,6 @@
+# ast-grep config for rules that check only new code. Run them with
+# scripts/lint/run-new-code.sh.
+ruleDirs:
+  - scripts/lint/new-code-rules
+utilDirs:
+  - scripts/lint/utils

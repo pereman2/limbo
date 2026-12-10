@@ -90,6 +90,8 @@ A release build takes several times longer than a debug build and doubles the si
 - If a rule can be checked on the syntax tree, write an ast-grep rule in `scripts/lint/rules/`
   instead of a rule in this file. Put shared matchers in `scripts/lint/utils/`. Use dylint only
   when the rule needs type information. Run the rules with `scripts/lint/run.sh`.
+  If the tree already breaks a rule, put the rule in `scripts/lint/new-code-rules/`. Those rules
+  check only the lines that a branch adds. Run them with `scripts/lint/run-new-code.sh`.
 - In a file, place each function below the functions that call it.
 - Before you open a pull request, run `scripts/new-definitions.sh`. For each new
   definition, search for an existing function or type that does the same job, and use it

@@ -454,6 +454,10 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          # On a pull_request event, HEAD is the merge of the PR into its base
+          # branch. Its first parent is the base, which the new-code rules need.
+          fetch-depth: 2
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -477,6 +481,9 @@ jobs:
           npm install --global @ast-grep/cli@0.51.3
           scripts/lint/gen-funnel-rules.sh --check
           scripts/lint/run.sh
+      - name: ast-grep rules for new code
+        if: github.event_name == 'pull_request'
+        run: scripts/lint/run-new-code.sh HEAD^1 HEAD
 
   simulator:
     runs-on: blacksmith-4vcpu-ubuntu-2404
