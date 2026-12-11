@@ -2415,6 +2415,25 @@ impl YieldPointMarker for ExclusiveTxYieldPoint {
     }
 }
 
+/// A rollback cannot yield. A test can run another connection at these points.
+#[cfg(any(test, injected_yields))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum_macros::EnumCount)]
+#[repr(u8)]
+pub enum RollbackYieldPoint {
+    BeforeUnmarkDirtyKey,
+    /// The rollback removed the mark of a later commit and puts it back next.
+    BeforeRemarkDirtyKey,
+}
+
+#[cfg(any(test, injected_yields))]
+impl YieldPointMarker for RollbackYieldPoint {
+    const POINT_COUNT: u8 = Self::COUNT as u8;
+
+    fn ordinal(self) -> u8 {
+        self as u8
+    }
+}
+
 #[cfg(any(test, injected_yields))]
 impl YieldPointMarker for CommitYieldPoint {
     const POINT_COUNT: u8 = Self::COUNT as u8;
@@ -9092,8 +9111,6 @@ impl<Clock: LogicalClock, A: ConcurrentAllocator> MvStore<Clock, A> {
             let batch_leaf_idx = write_set.table_entries[idx].2;
             let leaf = &write_set.table_leaves[batch_leaf_idx as usize];
             let mut restored: smallvec::SmallVec<[(MVTableId, i64); 8]> = smallvec::SmallVec::new();
-            let mut unmark_dirty: smallvec::SmallVec<[(MVTableId, i64); 8]> =
-                smallvec::SmallVec::new();
             let mut fallback: smallvec::SmallVec<[(MVTableId, i64); 4]> = smallvec::SmallVec::new();
             {
                 let mut inner = leaf.write_inner();
@@ -9104,18 +9121,16 @@ impl<Clock: LogicalClock, A: ConcurrentAllocator> MvStore<Clock, A> {
                     }
                     if leaf.covers(&inner, rowid) {
                         if let Some(versions) = inner.find_chain_mut(rowid) {
-                            let (removed, restores_rowid) =
-                                Self::rollback_version_chain(tx_id, versions);
+                            let (removed, restores_rowid) = self.rollback_locked_chain(
+                                tx_id,
+                                versions,
+                                dirty_stamp,
+                                || RowID::new(table_id, RowKey::Int(rowid)),
+                                connection,
+                            );
                             removed_versions += removed;
                             if restores_rowid {
                                 restored.push((table_id, rowid));
-                            }
-                            if dirty_stamp.is_some()
-                                && !versions
-                                    .iter()
-                                    .any(Self::version_keeps_checkpoint_dirty_key)
-                            {
-                                unmark_dirty.push((table_id, rowid));
                             }
                         }
                     } else {
@@ -9127,18 +9142,16 @@ impl<Clock: LogicalClock, A: ConcurrentAllocator> MvStore<Clock, A> {
             for (table_id, rowid) in fallback {
                 self.rows
                     .with_row_write_if_exists(table_id, rowid, None, |versions| {
-                        let (removed, restores_rowid) =
-                            Self::rollback_version_chain(tx_id, versions);
+                        let (removed, restores_rowid) = self.rollback_locked_chain(
+                            tx_id,
+                            versions,
+                            dirty_stamp,
+                            || RowID::new(table_id, RowKey::Int(rowid)),
+                            connection,
+                        );
                         removed_versions += removed;
                         if restores_rowid {
                             restored.push((table_id, rowid));
-                        }
-                        if dirty_stamp.is_some()
-                            && !versions
-                                .iter()
-                                .any(Self::version_keeps_checkpoint_dirty_key)
-                        {
-                            unmark_dirty.push((table_id, rowid));
                         }
                     });
             }
@@ -9148,22 +9161,12 @@ impl<Clock: LogicalClock, A: ConcurrentAllocator> MvStore<Clock, A> {
                     RowKey::Int(rowid),
                 ));
             }
-            if let Some(end_ts) = dirty_stamp {
-                for (table_id, rowid) in unmark_dirty {
-                    self.unmark_checkpoint_dirty_key_if_stamp(
-                        &RowID::new(table_id, RowKey::Int(rowid)),
-                        end_ts,
-                    );
-                }
-            }
         }
         let mut idx = 0;
         let index_total = write_set.index_entries.len();
         while idx < index_total {
             let batch_leaf_idx = write_set.index_entries[idx].2;
             let leaf = &write_set.index_leaves[batch_leaf_idx as usize];
-            let mut unmark_dirty: smallvec::SmallVec<[(MVTableId, Arc<SortableIndexKey>); 8]> =
-                smallvec::SmallVec::new();
             let mut fallback: smallvec::SmallVec<[(MVTableId, Arc<SortableIndexKey>); 4]> =
                 smallvec::SmallVec::new();
             {
@@ -9175,15 +9178,14 @@ impl<Clock: LogicalClock, A: ConcurrentAllocator> MvStore<Clock, A> {
                     }
                     if leaf.covers_key(&inner, key.as_ref()) {
                         if let Some(versions) = inner.find_chain_mut(key.as_ref()) {
-                            let (removed, _) = Self::rollback_version_chain(tx_id, versions);
+                            let (removed, _) = self.rollback_locked_chain(
+                                tx_id,
+                                versions,
+                                dirty_stamp,
+                                || RowID::new(index_id, RowKey::Record(key.clone())),
+                                connection,
+                            );
                             removed_versions += removed;
-                            if dirty_stamp.is_some()
-                                && !versions
-                                    .iter()
-                                    .any(Self::version_keeps_checkpoint_dirty_key)
-                            {
-                                unmark_dirty.push((index_id, key.clone()));
-                            }
                         }
                     } else {
                         fallback.push((index_id, key.clone()));
@@ -9197,24 +9199,15 @@ impl<Clock: LogicalClock, A: ConcurrentAllocator> MvStore<Clock, A> {
                     index_entry
                         .value()
                         .with_key_write_if_exists(&probe, None, |versions| {
-                            let (removed, _) = Self::rollback_version_chain(tx_id, versions);
+                            let (removed, _) = self.rollback_locked_chain(
+                                tx_id,
+                                versions,
+                                dirty_stamp,
+                                || RowID::new(index_id, RowKey::Record(key.clone())),
+                                connection,
+                            );
                             removed_versions += removed;
-                            if dirty_stamp.is_some()
-                                && !versions
-                                    .iter()
-                                    .any(Self::version_keeps_checkpoint_dirty_key)
-                            {
-                                unmark_dirty.push((index_id, key.clone()));
-                            }
                         });
-                }
-            }
-            if let Some(end_ts) = dirty_stamp {
-                for (index_id, key) in unmark_dirty {
-                    self.unmark_checkpoint_dirty_key_if_stamp(
-                        &RowID::new(index_id, RowKey::Record(key)),
-                        end_ts,
-                    );
                 }
             }
         }
@@ -9248,6 +9241,28 @@ impl<Clock: LogicalClock, A: ConcurrentAllocator> MvStore<Clock, A> {
         // read lock), so no future txs.get() for this tx_id can come from a
         // speculative read path.
         crate::without_allocation_faults!(self.remove_tx(tx_id));
+    }
+
+    /// Rolls back one version chain and clears its dirty key. The caller holds the lock of the
+    /// chain, so no other transaction can add a version between the check and the clear.
+    fn rollback_locked_chain(
+        &self,
+        tx_id: TxID,
+        versions: &mut RowVersionChain<A>,
+        dirty_stamp: Option<u64>,
+        key: impl FnOnce() -> RowID,
+        connection: Option<&Connection>,
+    ) -> (usize, bool) {
+        let rolled_back = Self::rollback_version_chain(tx_id, versions);
+        if let Some(end_ts) = dirty_stamp {
+            if !versions
+                .iter()
+                .any(Self::version_keeps_checkpoint_dirty_key)
+            {
+                self.unmark_checkpoint_dirty_key_if_stamp(&key(), end_ts, connection);
+            }
+        }
+        rolled_back
     }
 
     /// Removes the slots of a table or index created by a transaction that rolled back.
@@ -10019,15 +10034,31 @@ impl<Clock: LogicalClock, A: ConcurrentAllocator> MvStore<Clock, A> {
         Some(entry.value().load(Ordering::Acquire))
     }
 
-    fn unmark_checkpoint_dirty_key_if_stamp(&self, key: &RowID, stamp: u64) {
+    fn unmark_checkpoint_dirty_key_if_stamp(
+        &self,
+        key: &RowID,
+        stamp: u64,
+        _connection: Option<&Connection>,
+    ) {
+        #[cfg(any(test, injected_yields))]
+        Self::reach_rollback_point(_connection, RollbackYieldPoint::BeforeUnmarkDirtyKey);
         let Some(actual) = self.unmark_checkpoint_dirty_key(key) else {
             return;
         };
         if actual == stamp {
             return;
         }
+        #[cfg(any(test, injected_yields))]
+        Self::reach_rollback_point(_connection, RollbackYieldPoint::BeforeRemarkDirtyKey);
         if self.mark_checkpoint_dirty_key(key, actual).is_err() {
             self.require_checkpoint_full_scan(actual);
+        }
+    }
+
+    #[cfg(any(test, injected_yields))]
+    fn reach_rollback_point(connection: Option<&Connection>, point: RollbackYieldPoint) {
+        if let Some(injector) = connection.and_then(Connection::yield_injector) {
+            injector.should_yield(0, 0, point.point());
         }
     }
 
