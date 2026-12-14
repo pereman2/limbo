@@ -483,7 +483,7 @@ impl<A: ConcurrentAllocator> IndexShadowScan<A> {
         &mut self,
         db: &MvStore<Clock, A>,
         table_id: MVTableId,
-        tx_id: u64,
+        snapshot: MvccReadSnapshot,
         key: &Arc<SortableIndexKey>,
         work: CursorWorkRef<'_>,
     ) -> Result<bool> {
@@ -535,7 +535,7 @@ impl<A: ConcurrentAllocator> IndexShadowScan<A> {
                     // Version present at this key -> resolve the shadow bit now,
                     // on the one key that actually matches a B-tree row.
                     std::cmp::Ordering::Equal => {
-                        return Ok(!db.index_chain_invalidates_btree(versions, table_id, tx_id)?);
+                        return Ok(!db.index_chain_invalidates_btree(versions, table_id, snapshot)?);
                     }
                     // Scan is behind the B-tree (a version-only key). Catch up below.
                     std::cmp::Ordering::Less => {}
@@ -713,6 +713,9 @@ impl<Clock: LogicalClock + 'static, A: ConcurrentAllocator> MvccLazyCursor<Clock
             db.get_table_id_from_root_page_at(root_page_or_table_id, snapshot.begin_ts)
         };
         let mv_cursor_type = mv_cursor_type(&db, table_id)?;
+        // After the last `?`, because only a cursor that exists runs `Drop`, which counts it
+        // out again.
+        tx_shared.open_cursors.fetch_add(1, AtomicOrdering::AcqRel);
         Ok(Self {
             db,
             #[cfg(any(test, injected_yields))]
@@ -762,7 +765,7 @@ impl<Clock: LogicalClock + 'static, A: ConcurrentAllocator> MvccLazyCursor<Clock
         let valid = self.index_shadow_scan.btree_row_is_valid(
             &self.db,
             self.table_id,
-            self.tx_id,
+            self.btree_check_snapshot(),
             rec,
             cursor_work(&self.work),
         )?;
@@ -774,7 +777,7 @@ impl<Clock: LogicalClock + 'static, A: ConcurrentAllocator> MvccLazyCursor<Clock
             self.db.query_btree_version_is_valid(
                 self.table_id,
                 &RowKey::Record(rec.clone()),
-                self.tx_id
+                self.btree_check_snapshot()
             )?,
             "index shadow scan diverged from query_btree_version_is_valid"
         );
@@ -1004,7 +1007,7 @@ impl<Clock: LogicalClock + 'static, A: ConcurrentAllocator> MvccLazyCursor<Clock
         cursor_work(&self.work).visibility_check();
         cursor_work(&self.work).mvcc_point_lookup();
         self.db
-            .query_btree_version_is_valid(self.table_id, key, self.tx_id)
+            .query_btree_version_is_valid(self.table_id, key, self.btree_check_snapshot())
     }
 
     fn mvcc_rows_epoch(&self) -> u64 {
@@ -1221,10 +1224,11 @@ impl<Clock: LogicalClock + 'static, A: ConcurrentAllocator> MvccLazyCursor<Clock
                 self.heads_dir = Some(dir);
                 return Ok(IOResult::Done(()));
             };
-            // A tie checks a B-tree row that has an MvStore chain. That needs the
-            // transaction, so a read after the transaction ended stops here.
+            // A tie checks a B-tree row against its MvStore chain with the snapshot of the
+            // cursor. That snapshot does not see the versions that its own transaction
+            // committed, so a read after the end of the transaction stops at such a chain.
             if order.is_eq() {
-                self.db.check_tx_exists(self.tx_id)?;
+                self.check_snapshot_reads_tied_chain()?;
             }
             // When the heads tie, the MvStore chain decides which row the key has.
             let chain = if order.is_gt() {
@@ -1562,8 +1566,36 @@ impl<Clock: LogicalClock + 'static, A: ConcurrentAllocator> MvccLazyCursor<Clock
             unreachable!("the MvStore head holds an entry");
         };
         cursor_work(&self.work).visibility_check();
-        self.db
-            .chain_leaves_btree_row_valid(self.tx_id, self.table_id, &versions.read())
+        self.db.chain_leaves_btree_row_valid(
+            self.btree_check_snapshot(),
+            self.table_id,
+            &versions.read(),
+        )
+    }
+
+    /// Fails if the transaction ended and the chain of the MvStore head has a version that
+    /// the transaction committed.
+    fn check_snapshot_reads_tied_chain(&self) -> Result<()> {
+        let snapshot = self.btree_check_snapshot();
+        if snapshot.commit_ts == 0 {
+            return Ok(());
+        }
+        let CursorPeek::Raw { versions, .. } = &self.dual_peek.mvcc_peek else {
+            unreachable!("the MvStore head holds an entry");
+        };
+        if snapshot.sees_no_commit_in(&versions.read()) {
+            return Ok(());
+        }
+        self.db.check_tx_exists(self.tx_id)
+    }
+
+    /// The snapshot for a check of a B-tree row against its versions. It has the commit
+    /// timestamp of the transaction, because the commit can start after the cursor opened.
+    fn btree_check_snapshot(&self) -> MvccReadSnapshot {
+        MvccReadSnapshot {
+            commit_ts: self.tx_shared.commit_ts.load(AtomicOrdering::SeqCst),
+            ..self.snapshot
+        }
     }
 
     /// Whether the B-tree row `key` is visible: no MvStore version hides it.
@@ -2001,6 +2033,9 @@ impl<Clock: LogicalClock + 'static, A: ConcurrentAllocator> Drop for MvccLazyCur
         // while paused at an op_new_rowid IO yield. end_new_rowid is a no-op
         // when creating_new_rowid is false, so this is safe in every case.
         self.end_new_rowid();
+        self.tx_shared
+            .open_cursors
+            .fetch_sub(1, AtomicOrdering::AcqRel);
     }
 }
 
