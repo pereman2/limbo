@@ -2552,6 +2552,12 @@ impl<Clock: LogicalClock, A: ConcurrentAllocator> CheckpointStateMachine<Clock, 
                     if !locked {
                         return Err(crate::LimboError::Busy);
                     }
+                    // A `SELECT` that continues to read after its transaction ended reads the
+                    // B-tree pages that the checkpoint rewrites, and the lock does not see it.
+                    if self.mvstore.compute_lwm() != u64::MAX {
+                        self.checkpoint_lock.unlock();
+                        return Err(crate::LimboError::Busy);
+                    }
                     self.lock_states.blocking_checkpoint_lock_held = true;
                 }
 

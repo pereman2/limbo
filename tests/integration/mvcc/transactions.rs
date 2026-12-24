@@ -1236,6 +1236,52 @@ fn test_gc_keeps_rows_of_select_open_across_end_of_transaction() {
     }
 }
 
+/// A `SELECT` that reads after the `COMMIT` or `ROLLBACK` of its own connection checks a
+/// checkpointed table row or index key against the versions that GC keeps for it, without
+/// its transaction. The checkpoint of the other connection waits for the `SELECT`.
+#[test]
+fn test_select_open_across_end_of_transaction_reads_rows_that_a_checkpoint_wrote() {
+    let table_scan = "SELECT id, v FROM t";
+    let index_scan = "SELECT id, v FROM t WHERE v >= 0 ORDER BY v, id";
+    for (select, end) in [
+        (table_scan, "COMMIT"),
+        (table_scan, "ROLLBACK"),
+        (index_scan, "COMMIT"),
+        (index_scan, "ROLLBACK"),
+    ] {
+        let db = MvccTestDbNoConn::new_with_random_db();
+        let writer = db.connect();
+        writer
+            .execute("CREATE TABLE t(id INTEGER PRIMARY KEY, v)")
+            .unwrap();
+        writer.execute("CREATE INDEX tv ON t(v)").unwrap();
+        writer
+            .execute("INSERT INTO t VALUES (1, 0), (2, 0), (3, 0)")
+            .unwrap();
+        writer.execute("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
+
+        let reader = db.connect();
+        reader.execute("BEGIN CONCURRENT").unwrap();
+        let mut statement = reader.prepare(select).unwrap();
+        let mut rows = Vec::new();
+        statement
+            .run_with_row_callback(|row| {
+                rows.push((row.get::<i64>(0).unwrap(), row.get::<i64>(1).unwrap()));
+                if rows.len() == 1 {
+                    reader.execute(end).unwrap();
+                    writer.execute("UPDATE t SET v = 1 WHERE id = 2").unwrap();
+                    assert!(matches!(
+                        writer.execute("PRAGMA wal_checkpoint(TRUNCATE)"),
+                        Err(LimboError::Busy)
+                    ));
+                }
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(rows, [(1, 0), (2, 0), (3, 0)], "{select} {end}");
+    }
+}
+
 /// VACUUM removes every version, so it waits for a `SELECT` that reads after its
 /// transaction ended.
 #[test]
@@ -1258,10 +1304,10 @@ fn test_vacuum_is_busy_while_select_reads_after_end_of_transaction() {
         }
     }
     reader.execute("ROLLBACK").unwrap();
-    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
 
     assert!(matches!(conn.execute("VACUUM"), Err(LimboError::Busy)));
     drop(select);
+    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
     conn.execute("VACUUM").unwrap();
     assert_eq!(
         get_rows(&conn, "SELECT count(*) FROM t"),
@@ -1564,8 +1610,42 @@ fn step_id_v(
     }
 }
 
+/// A TRUNCATE checkpoint rewrites the B-tree pages that a `SELECT` reads after the `COMMIT`
+/// of its connection, so the checkpoint waits until the `SELECT` is done.
+#[test]
+fn test_checkpoint_is_busy_while_select_reads_after_end_of_transaction() {
+    let db = MvccTestDbNoConn::new_with_random_db();
+    let writer = db.connect();
+    writer
+        .execute("CREATE TABLE t(id INTEGER PRIMARY KEY, v)")
+        .unwrap();
+    let values: Vec<String> = (1..=3000).map(|id| format!("({id}, 0)")).collect();
+    writer
+        .execute(format!("INSERT INTO t VALUES {}", values.join(",")))
+        .unwrap();
+    writer.execute("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
+
+    let reader = db.connect();
+    reader.execute("BEGIN CONCURRENT").unwrap();
+    let mut select = reader.prepare("SELECT id, v FROM t").unwrap();
+    let mut rows = Vec::new();
+    assert!(!step_id_v(&db, &mut select, &mut rows));
+    reader.execute("COMMIT").unwrap();
+
+    writer.execute("INSERT INTO t VALUES (0, 0)").unwrap();
+    assert!(matches!(
+        writer.execute("PRAGMA wal_checkpoint(TRUNCATE)"),
+        Err(LimboError::Busy)
+    ));
+    while !step_id_v(&db, &mut select, &mut rows) {}
+    assert_eq!(rows, (1..=3000).map(|id| (id, 0)).collect::<Vec<_>>());
+    drop(select);
+    writer.execute("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
+}
+
 /// A read-only `SELECT` that continues after the `COMMIT` of its connection reads its
-/// snapshot, also when another connection updated the rows and a checkpoint wrote them.
+/// snapshot, also when another connection updated the rows. The checkpoint of the other
+/// connection waits for the `SELECT`.
 #[test]
 fn test_select_after_end_of_transaction_reads_its_snapshot_after_checkpoint() {
     let db = MvccTestDbNoConn::new_with_random_db();
@@ -1585,7 +1665,10 @@ fn test_select_after_end_of_transaction_reads_its_snapshot_after_checkpoint() {
     assert!(!step_id_v(&db, &mut select, &mut rows));
     reader.execute("COMMIT").unwrap();
     writer.execute("UPDATE t SET v = 1").unwrap();
-    writer.execute("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
+    assert!(matches!(
+        writer.execute("PRAGMA wal_checkpoint(TRUNCATE)"),
+        Err(LimboError::Busy)
+    ));
     while !step_id_v(&db, &mut select, &mut rows) {}
     assert_eq!(rows, [(1, 0), (2, 0), (3, 0)]);
 }
@@ -1617,9 +1700,9 @@ fn test_select_after_end_of_transaction_reads_row_updated_after_checkpoint() {
 }
 
 /// A `SELECT` continues after the `COMMIT` of a transaction that wrote only to another
-/// table. The checkpoint kept the chains of `t`, because another `SELECT` still read after
-/// the end of its transaction. No version of `t` is a write of the transaction, so its
-/// snapshot reads `t` correctly.
+/// table. No version of `t` is a write of the transaction, so its snapshot reads `t`
+/// correctly. The checkpoint returns Busy while another `SELECT` reads after the end of its
+/// transaction.
 #[test]
 fn test_select_after_commit_of_writes_to_other_table_reads_its_rows() {
     let db = MvccTestDbNoConn::new_with_random_db();
@@ -1637,7 +1720,10 @@ fn test_select_after_commit_of_writes_to_other_table_reads_its_rows() {
     let mut open_select = reader.prepare("SELECT id, v FROM t").unwrap();
     assert!(!step_id_v(&db, &mut open_select, &mut Vec::new()));
     reader.execute("COMMIT").unwrap();
-    writer.execute("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
+    assert!(matches!(
+        writer.execute("PRAGMA wal_checkpoint(TRUNCATE)"),
+        Err(LimboError::Busy)
+    ));
 
     writer.execute("BEGIN CONCURRENT").unwrap();
     writer.execute("INSERT INTO u VALUES (1)").unwrap();
